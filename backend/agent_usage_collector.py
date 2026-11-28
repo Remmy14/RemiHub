@@ -4,6 +4,7 @@ This entrypoint never runs in the web API process. No model turn is started.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import multiprocessing as mp
@@ -11,11 +12,14 @@ import os
 import queue
 import signal
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
 from backend.core.agent_usage import normalize_quota
+from backend.core.agent_quota_alerts import quota_alerts
+from backend.notifications.notifications import insert_notification
 
 logger = logging.getLogger("remihub.codex_quota")
 SOURCE = "codex_app_server_account_rateLimits_read"
@@ -25,6 +29,18 @@ class RateLimits(BaseModel):
     model_config = ConfigDict(extra="allow")
     rateLimits: dict | None = None
     rateLimitsByLimitId: dict | None = None
+
+
+def _verified_account_id(account_read: dict) -> str | None:
+    """Use only explicit IDs from the authenticated ChatGPT account read."""
+    account = account_read.get("account")
+    if not isinstance(account, dict) or account.get("type") != "chatgpt":
+        raise ValueError("ChatGPT subscription authentication unavailable")
+    candidates = (account_read.get("accountId"), account.get("accountId"), account.get("id"))
+    ids = {value.strip() for value in candidates if isinstance(value, str) and value.strip()}
+    if len(ids) > 1:
+        raise ValueError("Authenticated Codex account IDs disagree")
+    return next(iter(ids), None)
 
 
 def _probe(codex_bin: str, output) -> None:
@@ -44,12 +60,12 @@ def _probe(codex_bin: str, output) -> None:
             client.start()
             client.initialize()
             account = client.account_read({"refreshToken": False}).model_dump(mode="json")
-            if not isinstance(account.get("account"), dict) or account["account"].get("type") != "chatgpt":
-                raise ValueError("ChatGPT subscription authentication unavailable")
+            account_id = _verified_account_id(account)
             response = client.request("account/rateLimits/read",
-                                      {"excludeResetCreditDetails": True},
+                                      {"excludeResetCreditDetails": False},
                                       response_model=RateLimits)
-            output.put(("available", normalize_quota(response.model_dump(mode="json"))))
+            output.put(("available", normalize_quota(response.model_dump(mode="json"),
+                                                      verified_account_id=account_id)))
         finally:
             client.close()
     except Exception as exc:
@@ -111,26 +127,86 @@ def _receive_probe(process, output, timeout_seconds: float) -> tuple[str, object
                 return "collection_failed", "CodexProcessExited"
 
 
-def persist_snapshot(status: str, value: object) -> None:
+def persist_snapshot(status: str, value: object, *, now: datetime | None = None) -> None:
     from backend.services.agent_worker_service import get_db_conn, put_db_conn
+    now = now or datetime.now(timezone.utc)
     conn = get_db_conn()
     try:
         with conn.cursor() as cur:
+            # Serialize quota comparison and insertion even if two collector
+            # instances briefly overlap during a service replacement.
+            cur.execute("SELECT pg_advisory_xact_lock(9246721001)")
+            cur.execute("""
+                SELECT status, payload, collected_at,
+                       last_success_payload, last_success_at, pending_exhaustion
+                FROM agent.codex_quota_snapshots WHERE slot = 'worker'
+            """)
+            previous_row = cur.fetchone()
+            previous = previous_row[3] if previous_row and isinstance(previous_row[3], dict) else None
+            previous_collected_at = previous_row[4] if previous else None
+            if previous is None and previous_row and previous_row[0] == "available" and isinstance(previous_row[1], dict):
+                previous, previous_collected_at = previous_row[1], previous_row[2]
+            pending = previous_row[5] if previous_row and isinstance(previous_row[5], dict) else {}
+            if status == "available" and isinstance(value, dict):
+                notices, pending = quota_alerts(
+                    value, previous, previous_collected_at=previous_collected_at,
+                    now=now, pending_exhaustion=pending)
+            else:
+                notices = []
+            if notices:
+                cur.execute("""
+                    SELECT id FROM public.remihub_users
+                    WHERE role = 'admin' AND is_active = TRUE
+                """)
+                admin_ids = [str(row[0]) for row in cur.fetchall()]
+                for event, notice in notices:
+                    for user_id in admin_ids:
+                        event_key = hashlib.sha256(json.dumps(
+                            [value["account_id"], event, user_id], separators=(",", ":")
+                        ).encode("utf-8")).hexdigest()
+                        cur.execute("""
+                            SELECT 1 FROM public.notifications
+                            WHERE data->>'type' = 'codex_quota_alert'
+                              AND data->>'event_key' = %s
+                        """, (event_key,))
+                        if cur.fetchone():
+                            continue
+                        insert_notification(notice.model_copy(update={"data": {
+                            **notice.data, "event_key": event_key, "user_id": user_id,
+                        }}), conn=conn)
             cur.execute("""
                 INSERT INTO agent.codex_quota_snapshots
-                    (slot, source, status, payload, collected_at, error_code)
+                    (slot, source, status, payload, collected_at, error_code,
+                     last_success_payload, last_success_at, pending_exhaustion)
                 VALUES ('worker', %s, %s, %s::jsonb,
-                        CASE WHEN %s = 'available' THEN CURRENT_TIMESTAMP ELSE NULL END, %s)
+                        CASE WHEN %s = 'available' THEN CURRENT_TIMESTAMP ELSE NULL END, %s,
+                        %s::jsonb, CASE WHEN %s = 'available' THEN CURRENT_TIMESTAMP ELSE NULL END,
+                        %s::jsonb)
                 ON CONFLICT (slot) DO UPDATE SET
                     source = EXCLUDED.source,
                     status = EXCLUDED.status,
                     payload = EXCLUDED.payload,
                     collected_at = CASE WHEN EXCLUDED.status = 'available' THEN CURRENT_TIMESTAMP
                                         ELSE NULL END,
+                    last_success_payload = CASE WHEN EXCLUDED.status = 'available'
+                                                THEN EXCLUDED.last_success_payload
+                                                ELSE COALESCE(agent.codex_quota_snapshots.last_success_payload,
+                                                    CASE WHEN agent.codex_quota_snapshots.status = 'available'
+                                                         THEN agent.codex_quota_snapshots.payload END) END,
+                    last_success_at = CASE WHEN EXCLUDED.status = 'available'
+                                           THEN CURRENT_TIMESTAMP
+                                           ELSE COALESCE(agent.codex_quota_snapshots.last_success_at,
+                                               CASE WHEN agent.codex_quota_snapshots.status = 'available'
+                                                    THEN agent.codex_quota_snapshots.collected_at END) END,
+                    pending_exhaustion = CASE WHEN EXCLUDED.status = 'available'
+                                              THEN EXCLUDED.pending_exhaustion
+                                              ELSE agent.codex_quota_snapshots.pending_exhaustion END,
                     last_attempt_at = CURRENT_TIMESTAMP,
                     error_code = EXCLUDED.error_code
             """, (SOURCE, status, json.dumps(value) if status == "available" else None,
-                  status, value if status == "collection_failed" else None))
+                  status, value if status == "collection_failed" else None,
+                  json.dumps(value) if status == "available" else None, status,
+                  json.dumps(pending)))
         conn.commit()
     except Exception:
         conn.rollback()

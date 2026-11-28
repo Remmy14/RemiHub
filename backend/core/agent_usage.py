@@ -42,7 +42,7 @@ def normalize_turn_usage(usage: object) -> dict:
     return {**fields, "usage_status": "available", "usage_source": "codex_sdk_turn"}
 
 
-def normalize_quota(raw: object) -> dict:
+def normalize_quota(raw: object, *, verified_account_id: str | None = None) -> dict:
     if not isinstance(raw, dict) or not (
         isinstance(raw.get("rateLimits"), dict)
         or isinstance(raw.get("rateLimitsByLimitId"), dict)
@@ -50,6 +50,10 @@ def normalize_quota(raw: object) -> dict:
         raise ValueError("Invalid Codex rate-limit response")
     account = raw.get("accountId")
     account_id = account if isinstance(account, str) and account.strip() else None
+    if isinstance(verified_account_id, str) and verified_account_id.strip():
+        if account_id is not None and account_id != verified_account_id:
+            raise ValueError("Codex rate-limit account does not match the authenticated account")
+        account_id = account_id or verified_account_id
     buckets = raw.get("rateLimitsByLimitId")
     if not isinstance(buckets, dict) or not buckets:
         if not isinstance(raw.get("rateLimits"), dict):
@@ -95,7 +99,22 @@ def normalize_quota(raw: object) -> dict:
         raise ValueError("Invalid Codex rate-limit buckets")
     reset_credits = raw.get("rateLimitResetCredits")
     count = _nonnegative(reset_credits.get("availableCount")) if isinstance(reset_credits, dict) else None
+    details = reset_credits.get("credits") if isinstance(reset_credits, dict) else None
+    normalized_credits = None
+    if isinstance(details, list):
+        normalized_credits = []
+        for credit in details:
+            if not isinstance(credit, dict) or not isinstance(credit.get("id"), str) or not credit["id"].strip():
+                continue
+            normalized_credits.append({
+                "id": credit["id"],
+                "reset_type": credit.get("resetType") if isinstance(credit.get("resetType"), str) else None,
+                "status": credit.get("status") if isinstance(credit.get("status"), str) else None,
+                "granted_at": _reset_timestamp(credit.get("grantedAt")),
+                "expires_at": _reset_timestamp(credit.get("expiresAt")),
+                "title": credit.get("title") if isinstance(credit.get("title"), str) else None,
+            })
     allowed = raw.get("ordinaryUsageAllowed")
     return {"account_id": account_id, "buckets": normalized,
             "ordinary_usage_allowed": allowed if type(allowed) is bool else None,
-            "available_reset_credits": count}
+            "available_reset_credits": count, "reset_credits": normalized_credits}

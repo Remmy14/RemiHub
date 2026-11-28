@@ -1,4 +1,5 @@
 import asyncio
+import json
 import multiprocessing
 import os
 import signal
@@ -14,7 +15,8 @@ import httpx
 from fastapi import FastAPI, HTTPException
 
 from backend.core.agent_usage import normalize_quota, normalize_turn_usage
-from backend.agent_usage_collector import RateLimits, collect_once, _receive_probe
+from backend.core.agent_quota_alerts import quota_alerts
+from backend.agent_usage_collector import RateLimits, collect_once, _receive_probe, persist_snapshot, _verified_account_id
 from backend.core.auth import AuthenticatedPrincipal, require_admin_principal, require_current_principal
 from backend.routers.agent import router, codex_quota, codex_summary
 from backend.models.agent_models import CodexQuotaResponse, CodexSummaryResponse
@@ -73,6 +75,31 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(result["buckets"][1]["windows"][0]["status"], "unavailable")
         self.assertEqual(result["available_reset_credits"], 2)
         self.assertIsNone(result["account_id"])
+
+    def test_authenticated_account_id_fills_missing_quota_identity(self):
+        account_id = _verified_account_id({"account": {"type": "chatgpt", "id": "account-1",
+                                                  "email": "private@example.test"}})
+        self.assertEqual(account_id, "account-1")
+        self.assertEqual(normalize_quota({"rateLimits": {}}, verified_account_id=account_id)["account_id"],
+                         "account-1")
+        with self.assertRaises(ValueError):
+            normalize_quota({"rateLimits": {}, "accountId": "other-account"},
+                            verified_account_id=account_id)
+        self.assertIsNone(_verified_account_id({"account": {"type": "chatgpt",
+                                                           "email": "private@example.test"}}))
+        with self.assertRaises(ValueError):
+            _verified_account_id({"account": {"type": "api_key", "id": "account-1"}})
+
+    def test_reset_credit_details_are_sanitized_and_nullable(self):
+        result = normalize_quota({"rateLimits": {}, "rateLimitResetCredits": {
+            "availableCount": 2, "credits": [{"id": "credit-1", "resetType": "codexRateLimits",
+                "status": "available", "grantedAt": 1890000000, "expiresAt": 1890003600,
+                "title": "Full reset (Weekly + 5 hr)", "secret": "discard"}]}})
+        self.assertEqual(result["available_reset_credits"], 2)
+        self.assertEqual(len(result["reset_credits"]), 1)
+        self.assertNotIn("secret", result["reset_credits"][0])
+        self.assertIsNone(normalize_quota({"rateLimits": {}, "rateLimitResetCredits": {
+            "availableCount": 2, "credits": None}})["reset_credits"])
 
     def test_out_of_range_reset_preserves_valid_window_and_credits(self):
         result = normalize_quota({"rateLimits": {
@@ -146,6 +173,187 @@ class NormalizationTests(unittest.TestCase):
     def test_missing_codex_binary_is_a_collection_failure(self):
         status, code = collect_once("/nonexistent/codex")
         self.assertEqual((status, code), ("collection_failed", "CodexBinaryUnavailable"))
+
+
+class QuotaAlertTests(unittest.TestCase):
+    now = datetime(2026, 12, 24, 6, 46, tzinfo=timezone.utc)
+
+    def alerts(self, current, previous, *, previous_collected_at, now):
+        return quota_alerts(current, previous, previous_collected_at=previous_collected_at, now=now)[0]
+
+    def payload(self, *, credits=None, used=50, reset_at=None, allowed=True):
+        return {"account_id": "account-1", "reset_credits": credits,
+                "ordinary_usage_allowed": allowed, "buckets": [{"limit_id": "codex", "windows": [
+                    {"duration_minutes": 300, "used_percent": used, "reset_at": reset_at},
+                    {"duration_minutes": 10080, "used_percent": 40, "reset_at": reset_at},
+                ]}]}
+
+    def test_new_credit_and_expiry_window(self):
+        grant = (self.now - timedelta(minutes=1)).isoformat()
+        expires = (self.now + timedelta(hours=72)).isoformat()
+        credit = {"id": "credit-1", "status": "available", "granted_at": grant,
+                  "expires_at": expires, "title": "Full reset (Weekly + 5 hr)"}
+        old = self.payload(credits=[])
+        current = self.payload(credits=[credit])
+        events = self.alerts(current, old, previous_collected_at=self.now - timedelta(minutes=5), now=self.now)
+        self.assertEqual([event for event, _ in events], ["grant:credit-1", "expiring:credit-1"])
+        self.assertIn("Dec 27, 1:46 AM EST", events[0][1].body)
+        self.assertEqual(self.alerts(current, None, previous_collected_at=None, now=self.now)[0][0],
+                         "expiring:credit-1")
+        self.assertEqual([key for key, _ in self.alerts(current, old,
+            previous_collected_at=self.now, now=self.now)], ["grant:credit-1", "expiring:credit-1"])
+
+    def test_late_credit_details_still_announce_newly_observed_id(self):
+        credit = {"id": "late-credit", "status": "available",
+                  "granted_at": (self.now - timedelta(days=10)).isoformat(),
+                  "expires_at": (self.now + timedelta(days=10)).isoformat()}
+        old = self.payload(credits=[])
+        current = self.payload(credits=[credit])
+        self.assertEqual(self.alerts(current, None, previous_collected_at=None, now=self.now), [])
+        self.assertEqual([key for key, _ in self.alerts(current, old,
+            previous_collected_at=self.now - timedelta(minutes=5), now=self.now)],
+            ["grant:late-credit"])
+        no_details = self.payload(credits=None)
+        self.assertEqual([key for key, _ in self.alerts(current, no_details,
+            previous_collected_at=self.now - timedelta(minutes=5), now=self.now)],
+            ["grant:late-credit"])
+        self.assertEqual(self.alerts(current, current, previous_collected_at=self.now,
+                                     now=self.now + timedelta(minutes=5)), [])
+
+    def test_expiry_requires_future_deadline_within_72_hours(self):
+        for offset, expected in ((timedelta(hours=72, seconds=1), []),
+                                 (timedelta(seconds=-1), []),
+                                 (timedelta(hours=71), ["expiring:credit-1"])):
+            with self.subTest(offset=offset):
+                current = self.payload(credits=[{"id": "credit-1", "status": "available",
+                    "expires_at": (self.now + offset).isoformat()}])
+                self.assertEqual([key for key, _ in self.alerts(
+                    current, None, previous_collected_at=None, now=self.now)], expected)
+
+    def test_expiry_uses_daylight_saving_time_when_applicable(self):
+        now = datetime(2026, 6, 1, tzinfo=timezone.utc)
+        current = self.payload(credits=[{"id": "credit-1", "status": "available",
+            "expires_at": "2026-06-02T05:46:00+00:00"}])
+        notice = self.alerts(current, None, previous_collected_at=None, now=now)[0][1]
+        self.assertIn("Jun 2, 1:46 AM EDT", notice.body)
+
+    def test_usage_recovery_requires_observed_exhaustion_and_real_reset(self):
+        old_reset = (self.now - timedelta(minutes=1)).isoformat()
+        new_reset = (self.now + timedelta(hours=5)).isoformat()
+        old = self.payload(credits=None, used=100, reset_at=old_reset)
+        current = self.payload(credits=None, used=0, reset_at=new_reset)
+        events = self.alerts(current, old, previous_collected_at=self.now - timedelta(minutes=5), now=self.now)
+        self.assertEqual(len(events), 1)
+        self.assertIn("5-hour", events[0][1].body)
+        for prior_used, allowed, expected in ((99, True, 0), (100, False, 0), (100, True, 1)):
+            with self.subTest(prior_used=prior_used, allowed=allowed):
+                prior = self.payload(used=prior_used, reset_at=old_reset)
+                latest = self.payload(used=0, reset_at=new_reset, allowed=allowed)
+                self.assertEqual(len(self.alerts(latest, prior,
+                    previous_collected_at=self.now - timedelta(minutes=5), now=self.now)), expected)
+        current["buckets"][0]["windows"][1]["used_percent"] = 100
+        self.assertEqual(self.alerts(current, old,
+            previous_collected_at=self.now - timedelta(minutes=5), now=self.now), [])
+        current["buckets"][0]["windows"][1]["used_percent"] = 40
+        current["account_id"] = "other-account"
+        self.assertEqual(self.alerts(current, old,
+            previous_collected_at=self.now - timedelta(minutes=5), now=self.now), [])
+
+    def test_recovery_waits_for_ordinary_usage_to_be_allowed(self):
+        old_reset = (self.now - timedelta(minutes=1)).isoformat()
+        new_reset = (self.now + timedelta(hours=5)).isoformat()
+        exhausted = self.payload(used=100, reset_at=old_reset, allowed=False)
+        blocked = self.payload(used=0, reset_at=new_reset, allowed=False)
+        ready = self.payload(used=0, reset_at=new_reset, allowed=True)
+        _, pending = quota_alerts(exhausted, None, previous_collected_at=None, now=self.now)
+        notices, pending = quota_alerts(blocked, exhausted,
+            previous_collected_at=self.now - timedelta(minutes=5), now=self.now,
+            pending_exhaustion=pending)
+        self.assertEqual(notices, [])
+        self.assertTrue(pending["windows"])
+        notices, pending = quota_alerts(ready, blocked,
+            previous_collected_at=self.now, now=self.now + timedelta(minutes=5),
+            pending_exhaustion=pending)
+        self.assertEqual(len(notices), 1)
+        self.assertIn("5-hour", notices[0][1].body)
+        notices, pending = quota_alerts(ready, ready,
+            previous_collected_at=self.now, now=self.now + timedelta(minutes=10),
+            pending_exhaustion=pending)
+        self.assertEqual(notices, [])
+        self.assertEqual(pending["windows"], {})
+
+    def test_intermediate_exhausted_poll_keeps_original_reset_deadline(self):
+        first_reset = (self.now + timedelta(minutes=10)).isoformat()
+        later_reset = (self.now + timedelta(hours=5)).isoformat()
+        exhausted = self.payload(used=100, reset_at=first_reset)
+        still_exhausted = self.payload(used=100, reset_at=later_reset)
+        recovered = self.payload(used=0, reset_at=later_reset)
+        _, pending = quota_alerts(exhausted, None, previous_collected_at=None, now=self.now)
+        notices, pending = quota_alerts(still_exhausted, exhausted,
+            previous_collected_at=self.now, now=self.now + timedelta(minutes=11),
+            pending_exhaustion=pending)
+        self.assertEqual(notices, [])
+        self.assertIn(first_reset, pending["windows"].values())
+        notices, pending = quota_alerts(recovered, still_exhausted,
+            previous_collected_at=self.now + timedelta(minutes=11),
+            now=self.now + timedelta(minutes=12), pending_exhaustion=pending)
+        self.assertEqual(len(notices), 1)
+        self.assertIn(first_reset, notices[0][0])
+        self.assertEqual(pending["windows"], {})
+
+    def test_new_exhaustion_cycle_advances_pending_deadline(self):
+        first_reset = (self.now + timedelta(minutes=10)).isoformat()
+        later_reset = (self.now + timedelta(hours=5)).isoformat()
+        next_reset = (self.now + timedelta(hours=10)).isoformat()
+        exhausted = self.payload(used=100, reset_at=first_reset, allowed=False)
+        capacity = self.payload(used=0, reset_at=later_reset, allowed=False)
+        exhausted_again = self.payload(used=100, reset_at=next_reset, allowed=False)
+        _, pending = quota_alerts(exhausted, None, previous_collected_at=None, now=self.now)
+        _, pending = quota_alerts(capacity, exhausted, previous_collected_at=self.now,
+            now=self.now + timedelta(minutes=11), pending_exhaustion=pending)
+        _, pending = quota_alerts(exhausted_again, capacity,
+            previous_collected_at=self.now + timedelta(minutes=11),
+            now=self.now + timedelta(minutes=12), pending_exhaustion=pending)
+        self.assertIn(next_reset, pending["windows"].values())
+        self.assertNotIn(first_reset, pending["windows"].values())
+
+    def test_capacity_before_recorded_reset_clears_pending_exhaustion(self):
+        first_reset = (self.now + timedelta(minutes=20)).isoformat()
+        later_reset = (self.now + timedelta(hours=5)).isoformat()
+        exhausted = self.payload(used=100, reset_at=first_reset, allowed=False)
+        early_capacity = self.payload(used=0, reset_at=later_reset, allowed=False)
+        ready = self.payload(used=0, reset_at=later_reset, allowed=True)
+        _, pending = quota_alerts(exhausted, None, previous_collected_at=None, now=self.now)
+        notices, pending = quota_alerts(early_capacity, exhausted,
+            previous_collected_at=self.now, now=self.now + timedelta(minutes=5),
+            pending_exhaustion=pending)
+        self.assertEqual(notices, [])
+        self.assertEqual(pending["windows"], {})
+        notices, pending = quota_alerts(ready, early_capacity,
+            previous_collected_at=self.now + timedelta(minutes=5),
+            now=self.now + timedelta(minutes=21), pending_exhaustion=pending)
+        self.assertEqual(notices, [])
+
+    def test_weekly_exhaustion_and_account_change(self):
+        old_reset = (self.now - timedelta(minutes=1)).isoformat()
+        new_reset = (self.now + timedelta(days=7)).isoformat()
+        exhausted = self.payload(used=40, reset_at=old_reset)
+        exhausted["buckets"][0]["windows"][1]["used_percent"] = 100
+        ready = self.payload(used=40, reset_at=new_reset)
+        notices, pending = quota_alerts(exhausted, None, previous_collected_at=None, now=self.now)
+        self.assertEqual(notices, [])
+        notices, pending = quota_alerts(ready, exhausted,
+            previous_collected_at=self.now - timedelta(minutes=5), now=self.now,
+            pending_exhaustion=pending)
+        self.assertEqual(len(notices), 1)
+        self.assertIn("weekly", notices[0][1].body)
+        self.assertEqual(pending["windows"], {})
+        different_account = {**ready, "account_id": "other-account"}
+        notices, pending = quota_alerts(different_account, exhausted,
+            previous_collected_at=self.now - timedelta(minutes=5), now=self.now,
+            pending_exhaustion={"account_id": "account-1", "windows": {"old": old_reset}})
+        self.assertEqual(notices, [])
+        self.assertEqual(pending["windows"], {})
 
 
 class ApiTests(unittest.TestCase):
@@ -354,6 +562,60 @@ class _Cursor:
 
 
 class PersistenceTests(unittest.TestCase):
+    def test_quota_alerts_use_existing_notification_queue_once_per_admin(self):
+        now = datetime(2026, 12, 24, 6, 46, tzinfo=timezone.utc)
+        credit = {"id": "credit-1", "status": "available", "granted_at":
+                  (now - timedelta(minutes=1)).isoformat(), "expires_at":
+                  (now + timedelta(hours=24)).isoformat(), "title": "Full reset"}
+        old = {"account_id": "account-1", "reset_credits": [], "buckets": []}
+        current = {**old, "reset_credits": [credit]}
+        prior_time = now - timedelta(minutes=5)
+        state = {"snapshot": ("available", old, prior_time, old, prior_time, {}), "keys": set()}
+
+        class Cursor(_Cursor):
+            def execute(self, sql, params=None):
+                super().execute(sql, params)
+                self.sql = sql
+                self.params = params
+                if "INSERT INTO agent.codex_quota_snapshots" in sql:
+                    prior = state["snapshot"]
+                    if params[1] == "available":
+                        state["snapshot"] = ("available", current, now, current, now,
+                                             json.loads(params[7]))
+                    else:
+                        state["snapshot"] = ("collection_failed", None, None,
+                                             prior[3], prior[4], prior[5])
+
+            def fetchone(self):
+                if "FROM agent.codex_quota_snapshots" in self.sql:
+                    return state["snapshot"]
+                if "FROM public.notifications" in self.sql:
+                    return (1,) if self.params[0] in state["keys"] else None
+                return None
+
+            def fetchall(self):
+                return [("admin-1",), ("admin-2",)]
+
+        conn = _Connection(Cursor())
+
+        def insert(notice, conn=None):
+            self.assertIsNotNone(conn)
+            self.assertEqual(notice.data["type"], "codex_quota_alert")
+            state["keys"].add(notice.data["event_key"])
+
+        with patch("backend.services.agent_worker_service.get_db_conn", return_value=conn), \
+             patch("backend.services.agent_worker_service.put_db_conn"), \
+             patch("backend.agent_usage_collector.insert_notification", side_effect=insert) as mocked:
+            persist_snapshot("collection_failed", "Timeout", now=now - timedelta(minutes=2))
+            self.assertEqual(state["snapshot"][3], old)
+            persist_snapshot("available", current, now=now)
+            persist_snapshot("available", current, now=now + timedelta(minutes=5))
+            self.assertEqual(mocked.call_count, 4)  # grant and expiry, each for two admins
+            persist_snapshot("collection_failed", "Timeout", now=now + timedelta(minutes=10))
+            self.assertEqual(mocked.call_count, 4)
+        self.assertEqual(conn.commits, 4)
+        self.assertEqual(conn.rollbacks, 0)
+
     @patch("backend.services.agent_worker_service.put_db_conn")
     @patch("backend.services.agent_worker_service.get_db_conn")
     def test_timed_out_telemetry_sql_rolls_back_and_releases_connection(self, get_conn, release):
