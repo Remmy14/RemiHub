@@ -33,6 +33,11 @@ type RecentPick = {
 
 type Tab = "draft" | "field" | "available" | "saved" | "teams";
 
+const isDraftComplete = (status?: string) =>
+  status === "PRE_RACE" ||
+  status === "RACE_ACTIVE" ||
+  status === "RACE_COMPLETED";
+
 const getSavedDriversStorageKey = (poolId: number) =>
   `remihub-draft-saved-drivers-${poolId}`;
 
@@ -44,7 +49,7 @@ const DraftCompanionScreen: React.FC = () => {
   const [draftStatus, setDraftStatus] = useState<DraftStatus | null>(null);
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [assignments, setAssignments] = useState<PoolAssignments>({});
-  const [recentPicks, setRecentPicks] = useState<RecentPick[]>([]);
+  const [draftPicks, setDraftPicks] = useState<RecentPick[]>([]);
   const [lastUpdated, setLastUpdated] = useState<string>("");
   const [savedDriverNumbers, setSavedDriverNumbers] = useState<string[]>([]);
 
@@ -60,22 +65,33 @@ const DraftCompanionScreen: React.FC = () => {
 
   const loadDraftData = async (poolId: number) => {
     try {
-      const [statusRes, gridRes, assignmentsRes, picksRes] = await Promise.all([
+      const [statusRes, gridRes, assignmentsRes] = await Promise.all([
         fetch(`/race/getDraftStatus?pool_id=${poolId}`),
         fetch(`/race/getStartingGridStatus?pool_id=${poolId}`),
         fetch(`/race/getPoolAssignments?pool_id=${poolId}`),
-        fetch(`/race/getRecentPicks?pool_id=${poolId}&limit=5`),
       ]);
 
       const statusData = await statusRes.json();
-      const gridData = await gridRes.json();
-      const assignmentsData = await assignmentsRes.json();
-      const picksData = await picksRes.json();
+      const completed = isDraftComplete(statusData.status);
+      const picksRes = await fetch(
+        `/race/getRecentPicks?pool_id=${poolId}&limit=${completed ? 33 : 5}`
+      );
+      const [gridData, assignmentsData, picksData] = await Promise.all([
+        gridRes.json(),
+        assignmentsRes.json(),
+        picksRes.json(),
+      ]);
 
       setDraftStatus(statusData);
       setDrivers(Array.isArray(gridData) ? gridData : []);
       setAssignments(assignmentsData ?? {});
-      setRecentPicks(Array.isArray(picksData) ? picksData : []);
+      setDraftPicks(
+        Array.isArray(picksData)
+          ? completed
+            ? [...picksData].sort((a, b) => a.pick_number - b.pick_number)
+            : picksData
+          : []
+      );
       setLastUpdated(new Date().toLocaleTimeString());
     } catch (error) {
       console.error("Failed to load draft companion data", error);
@@ -178,7 +194,7 @@ const DraftCompanionScreen: React.FC = () => {
               setDraftStatus(null);
               setDrivers([]);
               setAssignments({});
-              setRecentPicks([]);
+              setDraftPicks([]);
               setLastUpdated("Loading...");
               loadDraftData(poolId);
             }}
@@ -211,7 +227,7 @@ const DraftCompanionScreen: React.FC = () => {
         </div>
 
         {activeTab === "draft" && (
-          <DraftTab status={draftStatus} recentPicks={recentPicks} />
+          <DraftTab status={draftStatus} picks={draftPicks} drivers={drivers} />
         )}
 
         {activeTab === "field" && (
@@ -255,17 +271,24 @@ const DraftCompanionScreen: React.FC = () => {
 
 function DraftTab({
   status,
-  recentPicks,
+  picks,
+  drivers,
 }: {
   status: DraftStatus | null;
-  recentPicks: RecentPick[];
+  picks: RecentPick[];
+  drivers: Driver[];
 }) {
+  const completed = isDraftComplete(status?.status);
+  const startingPositions = new Map(
+    drivers.map((driver) => [String(driver.number), driver.starting_position])
+  );
+
   return (
     <div className="space-y-3">
       <div className="rounded-2xl border border-yellow-400 bg-yellow-300 p-4 text-slate-950 shadow">
         <div className="text-xs font-black uppercase">On the Clock</div>
 
-        {status?.status === "PRE_RACE" ? (
+        {completed ? (
           <>
             <div className="mt-2 text-2xl font-black">Draft Completed</div>
 
@@ -289,7 +312,7 @@ function DraftTab({
         )}
       </div>
 
-      {status?.status !== "PRE_RACE" && (
+      {!completed && (
         <Section title="On Deck">
           {(status?.on_deck ?? []).slice(0, 5).map((name, index) => {
             const currentPick = (status?.total_picks ?? 0) + 1;
@@ -309,25 +332,35 @@ function DraftTab({
         </Section>
       )}
 
-      <Section title="Last 5 Picks">
-        {recentPicks.length === 0 && (
+      <Section title={completed ? "Draft Order" : "Last 5 Picks"}>
+        {picks.length === 0 && (
           <div className="text-sm text-slate-400">No picks yet.</div>
         )}
 
-        {recentPicks.map((pick) => (
+        {picks.map((pick) => (
           <div
             key={pick.pick_number}
             className="rounded-xl bg-slate-800 p-3 shadow"
           >
-            <div className="text-xs text-slate-400">Pick {pick.pick_number}</div>
+            <div className="text-xs text-slate-400">
+              {completed ? `${pick.pick_number}. ${pick.participant}` : `Pick ${pick.pick_number}`}
+            </div>
 
             <div className="mt-1 text-lg font-bold">
               #{pick.car_number} {pick.driver_name}
             </div>
 
-            <div className="mt-1 text-sm text-slate-300">
-              {pick.participant}
-            </div>
+            {completed ? (
+              <div className="mt-1 text-sm text-slate-300">
+                {startingPositions.get(String(pick.car_number)) != null
+                  ? `Starting position: ${startingPositions.get(String(pick.car_number))}`
+                  : "Starting position unavailable"}
+              </div>
+            ) : (
+              <div className="mt-1 text-sm text-slate-300">
+                {pick.participant}
+              </div>
+            )}
           </div>
         ))}
       </Section>
