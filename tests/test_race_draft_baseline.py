@@ -1,5 +1,6 @@
 import unittest
 import sys
+from datetime import datetime
 from types import ModuleType
 from unittest.mock import patch
 
@@ -8,7 +9,7 @@ fake_database = ModuleType("backend.database.database")
 fake_database.get_db_conn = lambda: None
 fake_database.put_db_conn = lambda _conn: None
 sys.modules["backend.database.database"] = fake_database
-from backend.services.race import archive, draft, leaderboard, race_service
+from backend.services.race import archive, archive_baseline, draft, leaderboard, race_service
 if original_database is None:
     sys.modules.pop("backend.database.database", None)
 else:
@@ -90,6 +91,63 @@ class RedraftCursor(Cursor):
 
 
 class RaceDraftBaselineTest(unittest.TestCase):
+    def test_legacy_archive_enriches_completed_cache_without_writes(self):
+        pool = {"Alex": [
+            {"number": "3", "name": "Scott"}, {"number": "9", "name": "Other"},
+        ]}
+        cached = [{"name": "Alex", "average_position": 1.5, "drivers": [
+            {"number": "3", "name": "Scott", "position": 1},
+            {"number": "9", "name": "Other", "position": 2},
+        ]}]
+        cursor = Cursor(fetchall=[[], [
+            (1, "Alex", "3", "Scott", 2, 1),
+            (1, "Alex", "9", "Other", 1, 2),
+        ]])
+        with (patch.object(leaderboard, "load_pool_from_db", return_value=pool),
+              patch.object(leaderboard, "get_db_conn", return_value=Connection(cursor)),
+              patch.object(leaderboard, "put_db_conn")):
+            result = leaderboard.enrich_pool_standings_with_draft_baseline(
+                38, cached, "RACE_COMPLETED", "2026-05-24T19:00:00")
+        self.assertEqual(1.5, result[0]["original_average_position"])
+        self.assertEqual([2, 1], [d["starting_position"] for d in result[0]["drivers"]])
+        self.assertEqual(1.5, result[0]["average_position"])
+        self.assertNotIn("starting_position", cached[0]["drivers"][0])
+        self.assertTrue(all(sql.lstrip().startswith("SELECT") for sql, _ in cursor.statements))
+        self.assertEqual((38, 2026, "Indianapolis 500", datetime(2026, 5, 24, 19)),
+                         cursor.statements[-1][1])
+
+    def test_archive_resolver_rejects_conflict_missing_and_wrong_identity(self):
+        pool = {"Alex": [{"number": "3", "name": "Scott"}, {"number": "9", "name": "Other"}]}
+        cached = [{"name": "Alex", "drivers": [
+            {"number": "3", "name": "Scott", "position": 1},
+            {"number": "9", "name": "Other", "position": 2},
+        ]}]
+        good = [(1, "Alex", "3", "Scott", 2, 1), (1, "Alex", "9", "Other", 1, 2)]
+        for rows in (good + [(2, "Alex", "3", "Scott", 1, 1),
+                             (2, "Alex", "9", "Other", 2, 2)],
+                     good[:1],
+                     [(1, "Alex", "3", "Wrong", 2, 1), good[1]],
+                     [(1, "Alex", "3", "Scott", None, 1), good[1]]):
+            with self.subTest(rows=rows):
+                cursor = Cursor(fetchall=[rows])
+                self.assertEqual({}, archive_baseline.verified_archive_starts(
+                    cursor, 38, pool, cached, "2026-05-24T19:00:00"))
+
+    def test_matching_cache_and_archive_with_incomplete_finishes_are_rejected(self):
+        pool = {"Alex": [{"number": "3", "name": "Scott"}, {"number": "9", "name": "Other"}]}
+        for finishes in ((1, 1), (1, 3)):
+            with self.subTest(finishes=finishes):
+                cached = [{"name": "Alex", "drivers": [
+                    {"number": "3", "name": "Scott", "position": finishes[0]},
+                    {"number": "9", "name": "Other", "position": finishes[1]},
+                ]}]
+                cursor = Cursor(fetchall=[[
+                    (1, "Alex", "3", "Scott", 2, finishes[0]),
+                    (1, "Alex", "9", "Other", 1, finishes[1]),
+                ]])
+                self.assertEqual({}, archive_baseline.verified_archive_starts(
+                    cursor, 38, pool, cached, "2026-05-24T19:00:00"))
+
     def test_last_pick_captures_start_before_initial_cache(self):
         cursor = Cursor(fetchone=[(2,)], fetchall=[["Alex"]])
         connection = Connection(cursor)

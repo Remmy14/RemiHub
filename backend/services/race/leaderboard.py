@@ -9,6 +9,7 @@ from playwright.sync_api import sync_playwright
 
 # Local imports
 from backend.database.database import get_db_conn, put_db_conn
+from backend.services.race.archive_baseline import verified_archive_starts
 from backend.services.race.pool import load_pool_from_db
 
 OFFLINE = False
@@ -321,7 +322,10 @@ def get_pool_race_status(pool_id: int) -> str | None:
         put_db_conn(conn)
 
 
-def enrich_pool_standings_with_draft_baseline(pool_id: int, standings: list[dict]) -> list[dict]:
+def enrich_pool_standings_with_draft_baseline(
+    pool_id: int, standings: list[dict], race_status: str | None = None,
+    updated_at: str | None = None,
+) -> list[dict]:
     """Add the frozen draft baseline to cached standings, including older cache rows."""
     pool = load_pool_from_db(pool_id)
     conn = get_db_conn()
@@ -333,6 +337,8 @@ def enrich_pool_standings_with_draft_baseline(pool_id: int, standings: list[dict
                 WHERE pool_id = %s
             """, (pool_id,))
             starts = {str(number): position for number, position in cur.fetchall()}
+            if not starts and race_status == "RACE_COMPLETED":
+                starts = verified_archive_starts(cur, pool_id, pool, standings, updated_at)
     finally:
         put_db_conn(conn)
 

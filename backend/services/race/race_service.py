@@ -97,7 +97,9 @@ def get_leaderboard(pool_id: int):
             }
         return {
             "success": True,
-            "standings": leaderboard.enrich_pool_standings_with_draft_baseline(pool_id, standings),
+            "standings": leaderboard.enrich_pool_standings_with_draft_baseline(
+                pool_id, standings, race_status, updated_at
+            ),
             "updatedAt": updated_at,
             "race_status": race_status,
         }
