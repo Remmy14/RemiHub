@@ -1,14 +1,17 @@
 import React, { useEffect, useState } from 'react';
+import { positionMovement, showOriginalAverage } from './racePresentation';
 
 type DriverEntry = {
   name: string;
   number: string;
   position: number;
+  starting_position?: number | null;
 };
 
 type StandingEntry = {
   name: string;
   average_position: number;
+  original_average_position?: number | null;
   drivers: DriverEntry[];
 };
 
@@ -21,6 +24,7 @@ type PoolSummary = {
 const RaceScreen: React.FC = () => {
   const [standings, setStandings] = useState<StandingEntry[]>([]);
   const [updatedAt, setUpdatedAt] = useState<string>('');
+  const [raceStatus, setRaceStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pools, setPools] = useState<PoolSummary[]>([]);
   const [selectedPool, setSelectedPool] = useState<PoolSummary | null>(null);
@@ -29,6 +33,7 @@ const RaceScreen: React.FC = () => {
     try {
       const res = await fetch(`/race/getLeaderboard?pool_id=${poolId}`);
       const data = await res.json();
+      setRaceStatus(data.race_status ?? null);
 
       if (data.success && Array.isArray(data.standings)) {
         setStandings(data.standings);
@@ -43,6 +48,7 @@ const RaceScreen: React.FC = () => {
       console.error('Fetch error:', err);
       setError('Failed to fetch leaderboard.');
       setStandings([]);
+      setRaceStatus(null);
     }
   };
 
@@ -136,16 +142,20 @@ const RaceScreen: React.FC = () => {
                     <h2 className="text-lg font-semibold">
                       {index + 1} - {entry.name}
                     </h2>
-                    <span className="text-sm bg-blue-100 text-blue-800 px-2 py-1 rounded-full">
-                Avg Pos: {entry.average_position.toFixed(2)}
-              </span>
+                    <div className="text-right text-sm bg-blue-100 text-blue-800 px-2 py-1 rounded-full">
+                      <span>Avg Pos: {entry.average_position.toFixed(2)}</span>
+                      {showOriginalAverage(raceStatus, entry.original_average_position) && (
+                          <span className="block">Original Avg: {entry.original_average_position?.toFixed(2)}</span>
+                      )}
+                    </div>
                   </div>
                   <ul className="pl-4 list-disc text-sm text-gray-700">
                     {entry.drivers.map((driver) => (
-                        <li key={driver.number}>
-                          <span className="font-bold">{driver.position}</span> - #
-                          {driver.number} {driver.name}
-                        </li>
+                          <li key={driver.number}>
+                            <span className="font-bold">{driver.position}</span> - #
+                            {driver.number} {driver.name}
+                            {positionMovement(driver.starting_position, driver.position)}
+                          </li>
                     ))}
                   </ul>
                 </div>

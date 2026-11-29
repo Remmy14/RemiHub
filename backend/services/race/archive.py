@@ -93,13 +93,14 @@ def archive_pool(
                     assignments.car_number,
                     assignments.driver_name,
                     assignments.pick_number,
-                    starting_grid.starting_position,
+                    draft_start.starting_position,
                     leaderboard.position AS finishing_position,
                     leaderboard.status AS final_status,
                     leaderboard.laps_completed
                 FROM indy_pool_assignments assignments
-                LEFT JOIN indy_pool_starting_grid starting_grid
-                    ON starting_grid.car_number = assignments.car_number
+                LEFT JOIN indy_pool_draft_starting_positions draft_start
+                    ON draft_start.pool_id = assignments.pool_id
+                    AND draft_start.car_number = assignments.car_number
                 LEFT JOIN indy_pool_leaderboard leaderboard
                     ON leaderboard.car_number = assignments.car_number
                 WHERE assignments.pool_id = %s

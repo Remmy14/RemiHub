@@ -149,14 +149,24 @@ def advance_draft(pool_id: int, ):
                 SELECT COUNT(*) FROM indy_pool_starting_grid;
             """)
             max_picks = cur.fetchone()[0]
-            if total_picks >= max_picks:
+            draft_completed = total_picks >= max_picks
+            if draft_completed:
                 # The draft is over, all cars have been chosen
-                set_race_draft_status('PRE_RACE', pool_id)
                 # Initialize the starting grid
                 seed_leaderboard()
 
-                # Generate the initial standings
-                save_pool_standings_to_db(pool_id)
+                # Freeze this pool's starting positions before race updates begin.
+                cur.execute("DELETE FROM indy_pool_draft_starting_positions WHERE pool_id = %s", (pool_id,))
+                cur.execute("""
+                    INSERT INTO indy_pool_draft_starting_positions (pool_id, car_number, starting_position)
+                    SELECT a.pool_id, a.car_number, sg.starting_position
+                    FROM indy_pool_assignments a
+                    JOIN indy_pool_starting_grid sg ON sg.car_number = a.car_number
+                    WHERE a.pool_id = %s
+                """, (pool_id,))
+                cur.execute("""
+                    UPDATE indy_pool_draft_status SET event_status = 'PRE_RACE' WHERE pool_id = %s
+                """, (pool_id,))
 
             # Step 4: Update draft status
             cur.execute("""
@@ -166,6 +176,8 @@ def advance_draft(pool_id: int, ):
             """, (current_pick, total_picks, pool_id, ))
 
         conn.commit()
+        if draft_completed:
+            save_pool_standings_to_db(pool_id)
     finally:
         put_db_conn(conn)
 
@@ -198,6 +210,9 @@ def reset_draft(pool_id: int, pick_order: list[dict]):
     try:
         with conn.cursor() as cur:
             # Clear existing data
+            cur.execute("DELETE FROM indy_pool_draft_starting_positions WHERE pool_id = %s", (pool_id,))
+            cur.execute("DELETE FROM indy_pool_assignments WHERE pool_id = %s", (pool_id,))
+            cur.execute("DELETE FROM indy_pool_standings_cache WHERE pool_id = %s", (pool_id,))
             cur.execute("DELETE FROM indy_pool_draft_order WHERE pool_id = %s", (pool_id,))
 
             # Insert new draft order using provided positions
@@ -258,6 +273,7 @@ def reset_draft_to_square_one():
     conn = get_db_conn()
     try:
         with conn.cursor() as cur:
+            cur.execute("DELETE FROM indy_pool_draft_starting_positions;")
             # Step 0: Clear previous pool assignments
             print('Deleting Pool Assignments')
             cur.execute("""

@@ -87,16 +87,19 @@ def get_recent_picks(pool_id: int, limit: int = 5):
 def get_leaderboard(pool_id: int):
     try:
         standings, updated_at = leaderboard.load_pool_standings_from_db(pool_id)
+        race_status = leaderboard.get_pool_race_status(pool_id)
         if not standings:
             return {
                 "success": True,
                 "message": "Standings not available yet.",
                 "updatedAt": updated_at or datetime.now().isoformat(),
+                "race_status": race_status,
             }
         return {
             "success": True,
-            "standings": standings,
+            "standings": leaderboard.enrich_pool_standings_with_draft_baseline(pool_id, standings),
             "updatedAt": updated_at,
+            "race_status": race_status,
         }
     except:
         return {

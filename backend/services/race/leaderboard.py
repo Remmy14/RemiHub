@@ -306,6 +306,55 @@ def load_pool_standings_from_db(pool_id: int):
     finally:
         put_db_conn(conn)
 
+
+def get_pool_race_status(pool_id: int) -> str | None:
+    conn = get_db_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT event_status FROM indy_pool_draft_status WHERE pool_id = %s",
+                (pool_id,),
+            )
+            row = cur.fetchone()
+            return row[0] if row else None
+    finally:
+        put_db_conn(conn)
+
+
+def enrich_pool_standings_with_draft_baseline(pool_id: int, standings: list[dict]) -> list[dict]:
+    """Add the frozen draft baseline to cached standings, including older cache rows."""
+    pool = load_pool_from_db(pool_id)
+    conn = get_db_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT car_number, starting_position
+                FROM indy_pool_draft_starting_positions
+                WHERE pool_id = %s
+            """, (pool_id,))
+            starts = {str(number): position for number, position in cur.fetchall()}
+    finally:
+        put_db_conn(conn)
+
+    enriched = []
+    for entry in standings:
+        assigned = pool.get(entry["name"], [])
+        original_positions = [starts.get(str(driver["number"])) for driver in assigned]
+        original_average = (
+            round(sum(original_positions) / len(original_positions), 2)
+            if original_positions and all(position is not None for position in original_positions)
+            else None
+        )
+        enriched.append({
+            **entry,
+            "original_average_position": original_average,
+            "drivers": [
+                {**driver, "starting_position": starts.get(str(driver["number"]))}
+                for driver in entry["drivers"]
+            ],
+        })
+    return enriched
+
 async def get_leaderboard():
     return await _get_leaderboard_data()
 
