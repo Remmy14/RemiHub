@@ -113,6 +113,8 @@ class ServiceHealthSystemdSemanticsTests(unittest.TestCase):
             "remihub-agent-implementation-qa.service",
             "remihub-agent-implementation.service",
             "remihub-agent-planning-sync.service",
+            "remihub-agent-review-unified.service",
+            "remihub-agent-codex-quota.service",
             "remihub-agent-worker.service",
             "remihub-backend-qa.service",
             "remihub-bindmount.service",
@@ -120,6 +122,64 @@ class ServiceHealthSystemdSemanticsTests(unittest.TestCase):
         }
 
         self.assertTrue(expected.issubset(health.ALLOWED_SYSTEMD_UNITS))
+
+    def test_unified_reviewer_component_reports_service_states(self):
+        definition = next(
+            item for item in health.UNIT_DEFINITIONS
+            if item.unit == "remihub-agent-review-unified.service"
+        )
+        self.assertEqual(definition.group, HealthComponentGroup.AGENT)
+        self.assertEqual(
+            definition.expected_mode, health.ExpectedMode.PERSISTENT_RUNNING
+        )
+        self.assertTrue(definition.required)
+
+        cases = (
+            (unit_status(unit=definition.unit), HealthStatus.HEALTHY),
+            (
+                unit_status(
+                    unit=definition.unit,
+                    active_state="inactive",
+                    sub_state="dead",
+                ),
+                HealthStatus.UNHEALTHY,
+            ),
+            (
+                unit_status(
+                    unit=definition.unit,
+                    active_state="failed",
+                    sub_state="failed",
+                    result="exit-code",
+                ),
+                HealthStatus.UNHEALTHY,
+            ),
+            (unit_status(unit=definition.unit, available=False), HealthStatus.UNKNOWN),
+        )
+        for observed, expected in cases:
+            with self.subTest(
+                active_state=observed.get("ActiveState"),
+                available=observed.available,
+            ):
+                with patch.object(
+                    health, "inspect_systemd_unit", return_value=observed
+                ) as inspect:
+                    component = health.evaluate_unit_component(
+                        definition, datetime.now(timezone.utc)
+                    )
+                inspect.assert_called_once_with(definition.unit)
+                self.assertEqual(component.status, expected)
+                self.assertEqual(component.group, HealthComponentGroup.AGENT)
+                self.assertEqual(component.unit, definition.unit)
+                self.assertEqual(
+                    component.systemd.active_state, observed.get("ActiveState")
+                )
+                self.assertEqual(component.systemd.result, observed.get("Result"))
+                self.assertEqual(
+                    health.aggregate_overall([component]),
+                    HealthStatus.DEGRADED
+                    if expected == HealthStatus.UNKNOWN
+                    else expected,
+                )
 
     def test_inventory_contains_additional_first_class_units(self):
         expected = {
@@ -1168,6 +1228,53 @@ class ServiceHealthAggregationAndSafetyTests(unittest.TestCase):
             required=required,
             checked_at=datetime.now(timezone.utc),
         )
+
+    @patch("backend.services.service_health_service.evaluate_jdownloader_component")
+    @patch("backend.services.service_health_service.evaluate_deployment_baseline_parity_component")
+    @patch("backend.services.service_health_service.evaluate_path_component")
+    @patch("backend.services.service_health_service.evaluate_unit_component")
+    def test_snapshot_includes_new_agent_services_in_component_counts(
+        self, unit_component, path_component, parity_component, jdownloader_component
+    ):
+        unit_component.side_effect = lambda definition, checked_at: HealthComponent(
+            id=definition.id,
+            name=definition.name,
+            group=definition.group,
+            kind=HealthComponentKind.SYSTEMD_UNIT,
+            status=HealthStatus.HEALTHY,
+            message="checked",
+            unit=definition.unit,
+            expected_mode=definition.expected_mode,
+            checked_at=checked_at,
+        )
+        path_component.return_value = self.component(HealthStatus.HEALTHY)
+        parity_component.return_value = self.component(HealthStatus.HEALTHY)
+        jdownloader_component.return_value = self.component(HealthStatus.HEALTHY)
+
+        snapshot = health.collect_service_health_snapshot()
+
+        agent_components = [
+            component for component in snapshot.components
+            if component.group == HealthComponentGroup.AGENT
+        ]
+        self.assertEqual(
+            len(agent_components),
+            sum(
+                definition.group == HealthComponentGroup.AGENT
+                for definition in health.UNIT_DEFINITIONS
+            ),
+        )
+        self.assertEqual(
+            len(snapshot.components),
+            len(health.UNIT_DEFINITIONS) + len(health.PATH_DEFINITIONS) + 2,
+        )
+        self.assertTrue(
+            {
+                "remihub-agent-review-unified",
+                "remihub-agent-codex-quota",
+            }.issubset({component.id for component in agent_components})
+        )
+        self.assertEqual(snapshot.overall, HealthStatus.HEALTHY)
 
     def test_healthy_and_idle_aggregate_healthy(self):
         overall = health.aggregate_overall(

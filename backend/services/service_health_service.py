@@ -128,6 +128,20 @@ UNIT_DEFINITIONS = (
         ExpectedMode.PERSISTENT_RUNNING,
     ),
     UnitDefinition(
+        "remihub-agent-review-unified",
+        "Unified Review Worker",
+        HealthComponentGroup.AGENT,
+        "remihub-agent-review-unified.service",
+        ExpectedMode.PERSISTENT_RUNNING,
+    ),
+    UnitDefinition(
+        "remihub-agent-codex-quota",
+        "Codex Quota Collector",
+        HealthComponentGroup.AGENT,
+        "remihub-agent-codex-quota.service",
+        ExpectedMode.PERSISTENT_RUNNING,
+    ),
+    UnitDefinition(
         "remihub-agent-android-deployment-timer",
         "Android Deployment Timer",
         HealthComponentGroup.AGENT,
