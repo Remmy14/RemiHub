@@ -65,6 +65,28 @@ class FrontendWebPortalTests(unittest.TestCase):
                 )
                 self.assertNotIn("https://remillard.duckdns.org", source)
 
+    def test_race_day_links_to_public_draft_screen(self):
+        root = Path(__file__).resolve().parents[1]
+        race_screen = (root / "frontend-web" / "src" / "RaceScreen.tsx").read_text(
+            encoding="utf-8"
+        )
+        app = (root / "frontend-web" / "src" / "App.tsx").read_text(
+            encoding="utf-8"
+        )
+        main = (root / "backend" / "main.py").read_text(encoding="utf-8")
+
+        self.assertIn('href="/race/draft"', race_screen)
+        self.assertIn("View Draft", race_screen)
+        self.assertLess(
+            race_screen.index('href="/race/draft"'),
+            race_screen.index('Last updated:'),
+        )
+        self.assertLess(
+            app.index('if (path.startsWith("/race/draft"))'),
+            app.index("<AuthenticatedRoute>"),
+        )
+        self.assertIn('@app.get("/race/draft", include_in_schema=False)', main)
+
     def test_frontend_has_authenticated_api_helper_without_legacy_key(self):
         source = (
             Path(__file__).resolve().parents[1]

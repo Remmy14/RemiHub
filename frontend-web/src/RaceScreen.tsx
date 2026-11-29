@@ -161,7 +161,15 @@ const RaceScreen: React.FC = () => {
 
   return (
       <div className="p-4 max-w-3xl mx-auto font-sans text-gray-800">
-        <h1 className="text-2xl font-bold mb-2">Indy 500 Pool Standings</h1>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-2xl font-bold">Indy 500 Pool Standings</h1>
+          <a
+            href="/race/draft"
+            className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+          >
+            View Draft
+          </a>
+        </div>
 
         <div className="flex justify-between items-center mb-4 flex-wrap gap-2">
           <div className="flex items-center">
