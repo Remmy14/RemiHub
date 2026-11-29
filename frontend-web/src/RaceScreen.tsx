@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { positionMovement, showOriginalAverage } from './racePresentation';
+import { averageComparison, positionMovement } from './racePresentation';
+import { createNonOverlappingPoll } from './racePolling';
 
 type DriverEntry = {
   name: string;
@@ -21,36 +22,91 @@ type PoolSummary = {
   participantCount: number;
 };
 
+type LeaderboardState = {
+  poolId: number;
+  standings: StandingEntry[];
+  updatedAt: string;
+  raceStatus: string | null;
+  error: string | null;
+};
+
+export function RaceStandings({ standings, raceStatus }: {
+  standings: StandingEntry[];
+  raceStatus: string | null;
+}) {
+  return (
+    <>
+      {raceStatus === 'RACE_COMPLETED' && standings.some((entry) =>
+        averageComparison(raceStatus, entry.original_average_position, entry.average_position) !== null
+      ) && (
+        <p className="text-sm text-gray-500 mb-4">Average position · Lower is better</p>
+      )}
+      {standings.map((entry, index) => {
+        const comparison = averageComparison(
+          raceStatus, entry.original_average_position, entry.average_position,
+        );
+        return (
+          <div
+            key={entry.name}
+            className={`rounded-xl shadow-md p-4 mb-4 border ${
+              entry.drivers.some((driver) => driver.position === 1)
+                ? 'bg-yellow-100 border-yellow-300'
+                : 'bg-white border-gray-200'
+            }`}
+          >
+            <div className="flex flex-wrap justify-between items-start gap-x-4 gap-y-2 mb-2">
+              <h2 className="text-lg font-semibold min-w-0 break-words">
+                {index + 1} - {entry.name}
+              </h2>
+              {comparison ? (
+                <div className="w-full sm:w-auto max-w-full min-w-0 sm:ml-auto text-left sm:text-right">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:justify-end">
+                    <div>
+                      <span className="block text-[10px] font-semibold tracking-wide text-gray-500">DRAFT AVG</span>
+                      <span className="text-sm text-gray-500">{comparison.draft}</span>
+                    </div>
+                    <span className="text-gray-400" aria-hidden="true">→</span>
+                    <div>
+                      <span className="block text-[10px] font-semibold tracking-wide text-gray-500">FINAL AVG</span>
+                      <span className="text-lg font-bold text-blue-900">{comparison.final}</span>
+                    </div>
+                  </div>
+                  <div className={`text-xs font-medium ${
+                    comparison.direction === 'better' ? 'text-green-700' :
+                    comparison.direction === 'worse' ? 'text-red-700' : 'text-gray-500'
+                  }`}>
+                    {comparison.direction === 'equal' ? 'No change' :
+                      `${comparison.direction === 'better' ? '↑' : '↓'} ${comparison.change} ${comparison.direction}`}
+                  </div>
+                </div>
+              ) : (
+                <div className="text-right text-sm bg-blue-100 text-blue-800 px-2 py-1 rounded-full">
+                  <span>Avg Pos: {typeof entry.average_position === 'number'
+                    ? entry.average_position.toFixed(2) : '—'}</span>
+                </div>
+              )}
+            </div>
+            <ul className="pl-4 list-disc text-sm text-gray-700">
+              {entry.drivers.map((driver) => (
+                <li key={driver.number}>
+                  <span className="font-bold">{driver.position}</span> - #
+                  {driver.number} {driver.name}
+                  {positionMovement(driver.starting_position, driver.position)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 const RaceScreen: React.FC = () => {
-  const [standings, setStandings] = useState<StandingEntry[]>([]);
-  const [updatedAt, setUpdatedAt] = useState<string>('');
-  const [raceStatus, setRaceStatus] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardState | null>(null);
   const [pools, setPools] = useState<PoolSummary[]>([]);
   const [selectedPool, setSelectedPool] = useState<PoolSummary | null>(null);
-
-  const fetchLeaderboard = async (poolId: number) => {
-    try {
-      const res = await fetch(`/race/getLeaderboard?pool_id=${poolId}`);
-      const data = await res.json();
-      setRaceStatus(data.race_status ?? null);
-
-      if (data.success && Array.isArray(data.standings)) {
-        setStandings(data.standings);
-        setUpdatedAt(data.updatedAt);
-        setError('');
-      } else {
-        setStandings([]);
-        setUpdatedAt(data.updatedAt);
-        setError(data.message || 'Leaderboard is not available.');
-      }
-    } catch (err) {
-      console.error('Fetch error:', err);
-      setError('Failed to fetch leaderboard.');
-      setStandings([]);
-      setRaceStatus(null);
-    }
-  };
+  const currentLeaderboard = leaderboard?.poolId === selectedPool?.id ? leaderboard : null;
 
   // Load pool list once
   useEffect(() => {
@@ -74,9 +130,33 @@ const RaceScreen: React.FC = () => {
   useEffect(() => {
     if (!selectedPool) return;
 
-    fetchLeaderboard(selectedPool.id);
-    const interval = setInterval(() => fetchLeaderboard(selectedPool.id), 3000);
-    return () => clearInterval(interval);
+    const poolId = selectedPool.id;
+    const poller = createNonOverlappingPoll(async (isActive) => {
+      try {
+        const res = await fetch(`/race/getLeaderboard?pool_id=${poolId}`);
+        const data = await res.json();
+        if (!isActive()) return;
+        setLeaderboard({
+          poolId,
+          standings: data.success && Array.isArray(data.standings) ? data.standings : [],
+          updatedAt: data.updatedAt ?? '',
+          raceStatus: data.race_status ?? null,
+          error: data.success && Array.isArray(data.standings)
+            ? null : data.message || 'Leaderboard is not available.',
+        });
+      } catch (err) {
+        if (!isActive()) return;
+        console.error('Fetch error:', err);
+        setLeaderboard({
+          poolId, standings: [], updatedAt: '', raceStatus: null,
+          error: 'Failed to fetch leaderboard.',
+        });
+      }
+    });
+
+    poller.run();
+    const interval = setInterval(poller.run, 3000);
+    return () => { poller.stop(); clearInterval(interval); };
   }, [selectedPool]);
 
   return (
@@ -120,46 +200,18 @@ const RaceScreen: React.FC = () => {
           </div>
 
           <div className="text-sm text-gray-500">
-            Last updated: {updatedAt ? new Date(updatedAt).toLocaleTimeString() : 'Loading...'}
+            Last updated: {currentLeaderboard?.updatedAt
+              ? new Date(currentLeaderboard.updatedAt).toLocaleTimeString() : 'Loading...'}
           </div>
         </div>
 
-        {error && (
-            <div className="text-red-500 italic text-center mb-4">{error}</div>
+        {currentLeaderboard?.error && (
+            <div className="text-red-500 italic text-center mb-4">{currentLeaderboard.error}</div>
         )}
 
-        {standings.length > 0 &&
-            standings.map((entry, index) => (
-                <div
-                    key={entry.name}
-                    className={`rounded-xl shadow-md p-4 mb-4 border ${
-                        entry.drivers.some((driver) => driver.position === 1)
-                            ? 'bg-yellow-100 border-yellow-300'
-                            : 'bg-white border-gray-200'
-                    }`}
-                >
-                  <div className="flex justify-between items-center mb-2">
-                    <h2 className="text-lg font-semibold">
-                      {index + 1} - {entry.name}
-                    </h2>
-                    <div className="text-right text-sm bg-blue-100 text-blue-800 px-2 py-1 rounded-full">
-                      <span>Avg Pos: {entry.average_position.toFixed(2)}</span>
-                      {showOriginalAverage(raceStatus, entry.original_average_position) && (
-                          <span className="block">Original Avg: {entry.original_average_position?.toFixed(2)}</span>
-                      )}
-                    </div>
-                  </div>
-                  <ul className="pl-4 list-disc text-sm text-gray-700">
-                    {entry.drivers.map((driver) => (
-                          <li key={driver.number}>
-                            <span className="font-bold">{driver.position}</span> - #
-                            {driver.number} {driver.name}
-                            {positionMovement(driver.starting_position, driver.position)}
-                          </li>
-                    ))}
-                  </ul>
-                </div>
-            ))}
+        {currentLeaderboard && currentLeaderboard.standings.length > 0 && (
+          <RaceStandings standings={currentLeaderboard.standings} raceStatus={currentLeaderboard.raceStatus} />
+        )}
       </div>
   );
 };
