@@ -2061,12 +2061,15 @@ def continue_corrections(*, card_id, review_run_id, candidate_digest, requested_
             if (evidence.get('candidate_digest') != candidate_digest
                 or evidence.get('implementation_run_id') != source['implementation_run_id']):
                 raise AgentStateConflictError('Review decision identity changed')
+            from backend.core.codex_review import blocking_findings
             findings = evidence['findings']
-            indexes = list(range(len(findings))) if finding_indexes is None else finding_indexes
+            blocking_indexes = [i for i, finding in enumerate(findings)
+                                if blocking_findings([finding])]
+            indexes = blocking_indexes if finding_indexes is None else finding_indexes
             if (not isinstance(indexes, list) or not indexes or len(set(indexes)) != len(indexes)
-                or any(type(i) is not int or not 0 <= i < len(findings) for i in indexes)):
-                raise ValueError('Select valid distinct findings for corrections')
-            if len(indexes) != len(findings) and not notes:
+                or any(type(i) is not int or i not in blocking_indexes for i in indexes)):
+                raise ValueError('Select valid distinct blocking findings for corrections')
+            if len(indexes) != len(blocking_indexes) and not notes:
                 raise ValueError('Explain excluded findings in administrator notes')
             attempt = source['review_attempt'] + 1
             allowance = source['review_attempt'] + max(1, correction_limit())

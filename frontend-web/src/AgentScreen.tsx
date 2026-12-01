@@ -605,9 +605,10 @@ function ActionPanel({
               : "Review the current card state before confirming this lifecycle action."}
           </p>
           {requestingRevision && <div className="mt-3 space-y-3">
-            <p>Continue implementation corrections for the selected findings. All findings are included by default. Explain any exclusions in the notes.</p>
+            <p>Continue implementation corrections for blocking findings. Non-blocking observations remain in review history. Explain any excluded blockers in the notes.</p>
             {findings.map((raw, index) => {
               const finding = raw as Record<string, unknown>;
+              if (finding.blocking === false || finding.kind === "advisory") return null;
               return <label className="block" key={`${latestReview?.id}-${index}`}>
                 <input type="checkbox" checked={decisions[index] !== false}
                   onChange={(event) => setDecisions({ ...decisions, [index]: event.target.checked })} />
@@ -952,11 +953,15 @@ function IndependentReviewProgress({ run }: { run: AgentRun }) {
         {findings.map((value, index) => {
           if (!value || typeof value !== "object") return null;
           const finding = value as Record<string, unknown>;
-          return <CopyableBlock key={index} label={`Finding: ${String(finding.file ?? finding.path ?? "")}`}
-            text={`${String(finding.issue ?? finding.description ?? "")}\nRequired change: ${String(finding.required_change ?? finding.correction ?? "")}`} />;
+          const blocking = finding.blocking === true || (finding.blocking !== false && finding.kind !== "advisory");
+          const issue = String(finding.issue ?? finding.description ?? "");
+          const change = finding.required_change ?? finding.correction;
+          return <CopyableBlock key={index} label={(blocking ? "Blocking" : "Observation") + ": " + String(finding.file ?? finding.path ?? "")}
+            text={issue + (change ? "\nRequired change: " + String(change) : "")} />;
         })}
         {reviewRunStatus(run) === "review_approved" && <p className="text-sm">Worker finished successfully; reviewer approved the implementation. Human deployment approval is still required.</p>}
         {["changes_requested", "automatic_corrections_paused"].includes(reviewRunStatus(run)) && <p className="text-sm">Worker finished successfully; the implementation requires corrections.</p>}
+        {reviewRunStatus(run) === "operator_decision_required" && <p className="text-sm">The reviewer found a blocker that requires an operator scope decision. No implementation correction was queued.</p>}
       </>}
       {run.error_message && <p className="whitespace-pre-wrap text-sm">Execution error: {run.error_message}</p>}
       {Array.isArray(failures) && failures.map((raw, index) => {

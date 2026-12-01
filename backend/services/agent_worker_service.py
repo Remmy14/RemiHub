@@ -1403,10 +1403,11 @@ def _review_handoff(cur, claim, metadata, target_status, message_id):
                       actor_type="worker", actor_user_id=None, payload=evidence)
         if target_status is not CardStatus.IMPLEMENTATION_QUEUED:
             return
+        from backend.core.codex_review import blocking_findings
         cycle = evidence["review_cycle"]
         attempt = evidence["review_attempt"] + 1
         next_metadata = {"review_cycle": cycle, "review_attempt": attempt,
-                         "review_findings": evidence["findings"],
+                         "review_findings": blocking_findings(evidence["findings"]),
                          "refresh_base": True,
                          "correction_allowance": evidence["correction_allowance"],
                          "human_review_handoffs": claim.result_metadata.get("review_source", {}).get("human_review_handoffs", [])}

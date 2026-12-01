@@ -96,7 +96,7 @@ class PostgreSQLWorkflowTests(unittest.TestCase):
         if initial:
             impl=candidate.result_metadata['review_source']['implementation_run_id']
             self.query("INSERT INTO agent.runs(id,card_id,phase,status,card_revision,requested_by,review_cycle,review_attempt,result_metadata) VALUES (%s,%s,'implementation','queued',1,%s,%s,1,%s::jsonb)",
-                (impl,self.card,self.user,impl,json.dumps({'review_cycle':impl,'review_attempt':1,'correction_allowance':3})))
+                (impl,self.card,self.user,impl,json.dumps({'review_cycle':impl,'review_attempt':1,'correction_allowance':2})))
         claim=self.claim(RunPhase.IMPLEMENTATION)
         from backend.core.agent_deployment import GitBackendDeploymentManager
         ws=meta['workspace']
@@ -143,10 +143,10 @@ class PostgreSQLWorkflowTests(unittest.TestCase):
 
     def test_repeated_corrections_pause_continue_then_approve_preserves_all_history(self):
         claim=self.implement(fixed=False,initial=True)
-        for attempt in range(1,5):
+        for attempt in range(1,4):
             result=self.review(claim)
             self.assertEqual(result.metadata['independent_review']['review_attempt'],attempt)
-            if attempt<4:claim=self.implement(fixed=False)
+            if attempt<3:claim=self.implement(fixed=False)
         card=self.detail();self.assertEqual(card['status'],'review_corrections_paused')
         self.assertIn('continue_corrections',card['allowed_actions'])
         evidence=result.metadata['independent_review']
@@ -159,8 +159,8 @@ class PostgreSQLWorkflowTests(unittest.TestCase):
         self.review(self.implement(fixed=True))
         self.assertEqual(self.detail()['status'],'review_ready')
         reviews=self.query("SELECT result_metadata FROM agent.runs WHERE phase='review'")
-        self.assertEqual(len(reviews),5)
-        self.assertEqual(sum(r['result_metadata']['independent_review']['decision']=='request_changes' for r in reviews),4)
+        self.assertEqual(len(reviews),4)
+        self.assertEqual(sum(r['result_metadata']['independent_review']['decision']=='request_changes' for r in reviews),3)
 
     def test_validation_execution_retry_preserves_correction_context(self):
         review=self.implement(fixed=False,initial=True);self.review(review)
@@ -171,7 +171,7 @@ class PostgreSQLWorkflowTests(unittest.TestCase):
         resumed=self.claim(RunPhase.IMPLEMENTATION)
         self.assertEqual(resumed.result_metadata,before)
         self.assertEqual(resumed.result_metadata['review_attempt'],2)
-        self.assertEqual(resumed.result_metadata['correction_allowance'],3)
+        self.assertEqual(resumed.result_metadata['correction_allowance'],2)
 
     def test_operational_retries_keep_candidate_ordinal_and_allow_manual_retry_after_budget(self):
         claim=self.implement(fixed=True,initial=True)
@@ -260,7 +260,7 @@ class PostgreSQLWorkflowTests(unittest.TestCase):
         claim=self.implement(fixed=False,initial=True);result=self.review(claim)
         # Historical rows are synthesized only in this disposable test database.
         evidence=result.metadata['independent_review'].copy();evidence.pop('decision');evidence['verdict']='blocked'
-        evidence['findings']=[{'path':'backend/api.py','description':'Missing dossier context','correction':'Inspect source'},
+        evidence['findings']=[{'path':'backend/api.py','description':'Optional context suggestion','correction':'Inspect source','kind':'advisory'},
                               {'path':'frontend-web/src/Dashboard.tsx','description':'Refresh defect','correction':'Refresh summary'}]
         metadata=self.query('SELECT result_metadata FROM agent.runs WHERE id=%s',(claim.id,))[0]['result_metadata']
         metadata['independent_review']=evidence
@@ -271,7 +271,7 @@ class PostgreSQLWorkflowTests(unittest.TestCase):
         self.query("UPDATE agent.cards SET status='blocked',resume_status='review_queued',blocked_reason='Historical review',blocked_until='infinity' WHERE id=%s",(self.card,))
         card=self.detail();self.assertIn('continue_corrections',card['allowed_actions']);self.assertNotIn('retry_review',card['allowed_actions'])
         service.continue_corrections(card_id=self.card,review_run_id=claim.id,candidate_digest=evidence['candidate_digest'],
-            requested_by=self.user,notes='Source context is now inspectable; correct the actual refresh defect.',finding_indexes=[1])
+            requested_by=self.user)
         original=self.query('SELECT result_metadata FROM agent.runs WHERE id=%s',(claim.id,))[0]['result_metadata']
         self.assertEqual(original['independent_review'],evidence)
         self.assertEqual(len(self.query('SELECT id FROM agent.approvals')),1)

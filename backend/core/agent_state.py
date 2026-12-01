@@ -119,7 +119,7 @@ ALLOWED_CARD_TRANSITIONS: dict[CardStatus, frozenset[CardStatus]] = {
         }
     ),
     CardStatus.REVIEW_QUEUED: frozenset({CardStatus.REVIEWING, CardStatus.FAILED, CardStatus.CANCELLED}),
-    CardStatus.REVIEWING: frozenset({CardStatus.REVIEW_READY, CardStatus.IMPLEMENTATION_QUEUED, CardStatus.REVIEW_CORRECTIONS_PAUSED, CardStatus.BLOCKED, CardStatus.FAILED, CardStatus.CANCELLED}),
+    CardStatus.REVIEWING: frozenset({CardStatus.REVIEW_READY, CardStatus.AWAITING_FEEDBACK, CardStatus.IMPLEMENTATION_QUEUED, CardStatus.REVIEW_CORRECTIONS_PAUSED, CardStatus.BLOCKED, CardStatus.FAILED, CardStatus.CANCELLED}),
     CardStatus.REVIEW_CORRECTIONS_PAUSED: frozenset({CardStatus.IMPLEMENTATION_QUEUED, CardStatus.CANCELLED}),
     CardStatus.REVIEW_READY: frozenset(
         {
@@ -210,7 +210,7 @@ COMPLETION_CARD_STATUSES_BY_PHASE: dict[RunPhase, frozenset[CardStatus]] = {
         }
     ),
     RunPhase.IMPLEMENTATION: frozenset({CardStatus.REVIEW_QUEUED, CardStatus.IMPLEMENTATION_QUEUED}),
-    RunPhase.REVIEW: frozenset({CardStatus.REVIEW_READY, CardStatus.IMPLEMENTATION_QUEUED, CardStatus.REVIEW_CORRECTIONS_PAUSED}),
+    RunPhase.REVIEW: frozenset({CardStatus.REVIEW_READY, CardStatus.AWAITING_FEEDBACK, CardStatus.IMPLEMENTATION_QUEUED, CardStatus.REVIEW_CORRECTIONS_PAUSED}),
     RunPhase.DEPLOYMENT: frozenset({CardStatus.COMPLETED}),
 }
 

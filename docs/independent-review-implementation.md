@@ -1,6 +1,6 @@
 # Independent review workflow
 
-The application decisions are `approve` and `request_changes`. A succeeded worker
+The application decisions are `approve`, `request_changes` and `operator_escalation`. A pinned OpenAI Codex review rubric is supplemented by a concise RemiHub addendum. A succeeded worker
 run means review execution completed, not that the implementation was approved.
 Execution errors have no application decision and retry the same frozen candidate.
 Human deployment approval, trusted validation and QA remain separate requirements.
@@ -18,9 +18,7 @@ Human deployment approval, trusted validation and QA remain separate requirement
 - Existing application/worker/deployer/database exact-candidate gates, trusted
   validators, QA handoff and separate human deployment approval remain effective.
 
-The former dossier selector, model/catalog qualification module, evidence-only
-retry, Android-parser retry, mandatory severity/kind schema and third-review
-permanent block are retired. Historical review evidence is preserved.
+Historical review evidence remains readable. New findings are explicitly blocking or non-blocking; legacy findings without classification remain blocking unless marked advisory. Only blockers route to implementation. An operator escalation pauses at the existing follow-up state when resolving a blocker requires scope expansion.
 
 ## Model response and source inspection
 
@@ -30,9 +28,7 @@ Final responses use this small contract:
 {"decision":"request_changes","summary":"One correction is required.","findings":[{"file":"frontend-web/src/CodexUsage.tsx","issue":"Card updates leave the summary stale.","required_change":"Refresh the relevant summary after card changes."}]}
 ```
 
-An approval has `decision: "approve"` and empty findings. `file` and positive
-`line` are optional. Required issue/change text and the summary have modest size
-bounds. Malformed JSON or inconsistent findings are execution failures.
+Findings carry a blocking classification and a priority that does not determine blocking. Approval may include non-blocking observations; request_changes requires a blocker and an in-scope correction. A blocker describes the concrete defect, affected scenario, material impact and why the approved change cannot safely proceed. Use operator_escalation when resolving a blocker requires substantial scope expansion. Required change, file, and line may be null where applicable. Malformed JSON or inconsistent findings are execution failures.
 
 The installed CLI does not reliably advertise dynamic source tools in the tested
 configuration. The reviewer therefore uses the verified no-native-tools boundary.
@@ -78,7 +74,7 @@ transport for the intended authenticated model is distinct from model tools.
 | Administrator Retry Review | Same candidate/ordinal | Fresh execution retry allowance; original events/usage retained |
 | Administrator Continue Corrections | New implementation run | Same approved revision/scope, actionable findings and audited continuation |
 
-The default permits three automatic implementation corrections, so the fourth
+The default permits two automatic implementation corrections, so the third
 negative review pauses. Review ordinals are positive and are not capped by the
 schema. Operational attempt counts remain separate and are never reset to reuse
 usage keys. Expired leases are reclaimed under existing ownership checks and consume
@@ -97,7 +93,7 @@ Use the existing worker environment configuration:
 | `REMIHUB_REVIEW_CODEX_BIN` | Explicit executable CLI path |
 | `REMIHUB_REVIEW_CODEX_HOME` | Dedicated reviewer-owned mode-0700 profile |
 | `REMIHUB_REVIEW_TIMEOUT_SECONDS` | 900 seconds for the whole review execution |
-| `REMIHUB_REVIEW_CORRECTION_LIMIT` | 3 automatic corrections; 0–100 |
+| `REMIHUB_REVIEW_CORRECTION_LIMIT` | 2 automatic corrections; 0–100 |
 | `REMIHUB_REVIEW_EXECUTION_RETRIES` | 2 automatic execution retries; 0–100 |
 | `REMIHUB_REVIEW_RETRY_SECONDS` | 30-second execution backoff |
 
@@ -174,19 +170,14 @@ Each model turn uses the app-server's structured `outputSchema`. A single
 `response` transport envelope contains either the source request or the final
 application decision shown above. The gateway unwraps it and retains strict host
 validation; it does not repair malformed JSON, strip trailing text, or reinterpret
-invalid decisions. Structured generation also constrains approval to no findings
-and request_changes to at least one finding. Finding file/line remain optional.
+invalid decisions. Structured generation constrains approval to no blocking findings, request_changes to at least one blocker, and operator_escalation to at least one blocker. Every verdict is delayed until the complete verified diff has been delivered; findings are consolidated before the verdict.
 Read/diff always return bounded 16,000-character chunks; limit is 1-100 entries
 for list/search, not a requested character count. Conflicted paths are recorded
 outside the worktree index and checked before validation even after staging or
 an implementation-worker retry.
 
 
-An approval cannot precede delivery of the complete verified diff. If the model
-approves before requesting all chunks, the host supplies missing bounded chunks
-and asks it to reassess. This delivers required candidate evidence without a
-filename/language selector or exact tool-call prerequisite. Request Changes may
-finish once an actionable material defect is identified.
+No verdict can precede delivery of the complete verified diff. If the model returns a verdict before all chunks, the host supplies missing bounded chunks and asks it to reassess, consolidating material findings.
 
 The protected backend deployment helper now promotes clean expected branches by
 fast-forward only. Explicit rollback retains both commits and uses non-forcing

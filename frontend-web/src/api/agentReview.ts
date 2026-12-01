@@ -7,6 +7,7 @@ export function reviewRunStatus(run: AgentRun | AgentLatestRun): string {
   if (run.status !== "succeeded" || !review) return run.status === "succeeded" ? "review_execution_finished" : run.status;
   const decision = review.decision ?? review.verdict;
   if (decision === "approve" || decision === "pass") return "review_approved";
+  if (decision === "operator_escalation") return "operator_decision_required";
   if (decision === "request_changes" || decision === "changes_requested") {
     const attempt = Number(review.review_attempt ?? 0);
     const allowance = Number(review.correction_allowance ?? 2);

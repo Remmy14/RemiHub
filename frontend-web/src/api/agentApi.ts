@@ -373,6 +373,13 @@ export async function addAgentFollowUp(
   return response.data;
 }
 
+export function isBlockingReviewFinding(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const finding = value as Record<string, unknown>;
+  if (typeof finding.blocking === "boolean") return finding.blocking;
+  return finding.kind !== "advisory";
+}
+
 export type ReviewRevision = {
   review_run_id: string;
   candidate_digest: string;
@@ -391,8 +398,10 @@ export function reviewRevisionForCard(
       !run || run.phase !== "review" || run.status !== "succeeded" ||
       typeof review?.candidate_digest !== "string" || !/^[a-f0-9]{64}$/.test(review.candidate_digest) ||
       !Array.isArray(findings) || !findings.length) return null;
-  const selected = findings.map((_, index) => index).filter((index) => included[index] !== false);
-  if (!selected.length || (selected.length !== findings.length && !notes.trim())) return null;
+  const blockers = findings.map((finding, index) => isBlockingReviewFinding(finding) ? index : -1)
+    .filter((index) => index >= 0);
+  const selected = blockers.filter((index) => included[index] !== false);
+  if (!selected.length || (selected.length !== blockers.length && !notes.trim())) return null;
   return { review_run_id: run.id, candidate_digest: review.candidate_digest,
            finding_indexes: selected };
 }

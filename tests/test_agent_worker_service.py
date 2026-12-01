@@ -5,6 +5,7 @@ from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 from backend.core.agent_state import CardStatus, RepositoryScope, RunPhase
+from backend.notifications.notifications import agent_status_notification
 from backend.core.agent_worker import AgentLeaseLostError, ExecutionResult
 import backend.services.agent_worker_service as agent_worker_service_module
 from backend.services.agent_worker_service import (
@@ -23,6 +24,17 @@ from backend.services.agent_worker_service import (
     verify_worker_identity,
 )
 from tests.test_agent_worker import claimed_run
+
+
+class OperatorEscalationNotificationTests(unittest.TestCase):
+    def test_scope_escalation_uses_existing_feedback_action_with_clear_context(self):
+        notice = agent_status_notification(card_id="card", run_id="run", card_title="Card",
+            phase="review", status="awaiting_feedback",
+            metadata={"independent_review": {"decision": "operator_escalation"}})
+        self.assertEqual(notice.title, "Agent needs a scope decision")
+        self.assertIn("approved scope", notice.body)
+        self.assertIn("No implementation correction was queued", notice.body)
+        self.assertEqual(notice.data["action"], "add_follow_up")
 
 
 class AgentWorkerConnectionBoundaryTests(unittest.TestCase):
@@ -892,9 +904,10 @@ class RunCompletionTests(unittest.TestCase):
 
     def test_review_notification_only_for_exhausted_corrections(self):
         cases = (
-            ("request_changes", 4, CardStatus.REVIEW_CORRECTIONS_PAUSED, "human"),
+            ("request_changes", 3, CardStatus.REVIEW_CORRECTIONS_PAUSED, "human"),
             ("request_changes", 2, CardStatus.IMPLEMENTATION_QUEUED, None),
-            ("approve", 3, CardStatus.REVIEW_READY, "existing"),
+            ("operator_escalation", 1, CardStatus.AWAITING_FEEDBACK, "scope"),
+            ("approve", 2, CardStatus.REVIEW_READY, "existing"),
         )
         for verdict, attempt, target, expected_notification in cases:
             with self.subTest(verdict=verdict, attempt=attempt), \
@@ -921,7 +934,7 @@ class RunCompletionTests(unittest.TestCase):
                 )
                 evidence = {
                     "decision": verdict,
-                    "correction_allowance": 3,
+                    "correction_allowance": 2,
                     "review_cycle": "cycle-id",
                     "review_attempt": attempt,
                     "implementation_run_id": "implementation-id",
@@ -946,15 +959,19 @@ class RunCompletionTests(unittest.TestCase):
                 if expected_notification:
                     insert_notification.assert_called_once()
                     notification = insert_notification.call_args.args[0]
-                    if expected_notification == "human":
+                    if expected_notification in {"human", "scope"}:
                         card_update = next(
                             call for call in connection.cursor.return_value.__enter__.return_value.execute.call_args_list
                             if "UPDATE agent.cards" in call.args[0]
                         )
-                        self.assertEqual(card_update.args[1][0], "review_corrections_paused")
-                        self.assertEqual(notification.title, "Agent review needs your decision")
+                        self.assertEqual(card_update.args[1][0], target.value)
+                        if expected_notification == "human":
+                            self.assertEqual(notification.title, "Agent review needs your decision")
+                            self.assertIn("Continue Corrections or Cancel Card", notification.body)
+                        else:
+                            self.assertEqual(notification.title, "Agent needs a scope decision")
+                            self.assertIn("No implementation correction was queued", notification.body)
                         self.assertIn(claim.title, notification.body)
-                        self.assertIn("Continue Corrections or Cancel Card", notification.body)
                     else:
                         self.assertEqual(notification.title, "Independent review approved")
                     self.assertEqual(notification.module, "Agent")
@@ -965,7 +982,9 @@ class RunCompletionTests(unittest.TestCase):
                         "run_id": claim.id,
                         "phase": "review",
                         "status": target.value,
-                        "action": "continue_corrections" if expected_notification == "human" else "approve_deployment",
+                        "action": ("continue_corrections" if expected_notification == "human"
+                                   else "add_follow_up" if expected_notification == "scope"
+                                   else "approve_deployment"),
                     })
                     # A duplicate completion cannot pass the owned-run lease check.
                     with patch.object(agent_worker_service_module, "_lock_owned_run", side_effect=AgentLeaseLostError("duplicate")):

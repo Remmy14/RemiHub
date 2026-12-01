@@ -245,15 +245,30 @@ class SourceSecurityTests(unittest.TestCase):
                 text+=result['text'];offset=result['next_offset']
             self.assertEqual(text, 'a'*(MAX_RESULT*3+1) if operation=='read' else 'x'*(MAX_RESULT*3+3))
 
-    def test_only_new_two_decisions_are_accepted(self):
+    def test_review_classifies_findings_and_routes_only_blockers(self):
+        from backend.core.codex_review import blocking_findings, correction_limit
         for decision in ['blocked','pass','changes_requested']:
             with self.assertRaises(ValueError):parse_verdict(json.dumps({'decision':decision,'summary':'x','findings':[]}))
-        with self.assertRaises(ValueError):parse_verdict(json.dumps({'decision':'approve','summary':'x','findings':[{'issue':'bad','required_change':'fix'}]}))
-        for payload in [{'decision':'approve','summary':'x'+' '*4001,'findings':[]},
-                        {'decision':'request_changes','summary':'x','findings':[{'issue':'x'+' '*2001,'required_change':'fix'}]}]:
-            with self.assertRaises(ValueError):parse_verdict(json.dumps(payload))
+        observation={'issue':'Optional cleanup','blocking':False,'priority':3,'required_change':None,'file':None,'line':None}
+        approved=parse_verdict(json.dumps({'decision':'approve','summary':'Approved with observation','findings':[observation]}))
+        self.assertEqual(len(approved['findings']),1)
+        blocker={'issue':'The candidate breaks an affected flow, preventing safe release.','blocking':True,'priority':2,'required_change':'Restore the missing behavior.','file':'backend/api.py','line':4}
+        requested=parse_verdict(json.dumps({'decision':'request_changes','summary':'Material defect','findings':[blocker,observation]}))
+        self.assertEqual(blocking_findings(requested['findings']),[blocker])
+        with self.assertRaises(ValueError):parse_verdict(json.dumps({'decision':'request_changes','summary':'No blocker','findings':[observation]}))
+        with self.assertRaises(ValueError):parse_verdict(json.dumps({'decision':'approve','summary':'Unresolved','findings':[blocker]}))
+        escalation=parse_verdict(json.dumps({'decision':'operator_escalation','summary':'Scope decision needed','findings':[dict(blocker,required_change=None)]}))
+        self.assertEqual(review_target(escalation['decision'],1),CardStatus.AWAITING_FEEDBACK)
+        self.assertEqual(correction_limit(),2)
+        with patch.dict('os.environ',{'REMIHUB_REVIEW_CORRECTION_LIMIT':'1'}):self.assertEqual(correction_limit(),1)
         self.assertEqual(review_target('request_changes',9,allowance=9),CardStatus.IMPLEMENTATION_QUEUED)
         self.assertEqual(review_target('request_changes',10,allowance=9),CardStatus.REVIEW_CORRECTIONS_PAUSED)
+
+    def test_historical_review_findings_remain_compatible(self):
+        from backend.core.codex_review import blocking_findings, require_approval
+        old={'verdict':'pass','findings':[{'issue':'Advisory','kind':'advisory'}]}
+        require_approval(old)
+        self.assertEqual(blocking_findings([{'issue':'Old defect','required_change':'Fix it'}]),[{'issue':'Old defect','required_change':'Fix it'}])
 
     def test_recoverable_actions_include_continue_and_retry(self):
         card={'status':'review_corrections_paused','repository_scope':'backend','revision':1}

@@ -22,9 +22,10 @@ console.log(JSON.stringify([
  reviewRunStatus(fixture('succeeded','approve')),
  reviewRunStatus(fixture('succeeded','request_changes')),
  reviewRunStatus(fixture('succeeded','request_changes',4)),
+ reviewRunStatus(fixture('succeeded','operator_escalation')),
  reviewRunStatus(fixture('failed',null)),
  reviewRunStatus(fixture('succeeded',null))]));'''
-        self.assertEqual(self.node(script),['review_approved','changes_requested','automatic_corrections_paused','review_execution_failed','review_execution_finished'])
+        self.assertEqual(self.node(script),['review_approved','changes_requested','automatic_corrections_paused','operator_decision_required','review_execution_failed','review_execution_finished'])
 
     def test_actual_client_binds_continue_and_retry_to_exact_candidate(self):
         source=(ROOT/'frontend-web/src/api/agentApi.ts').read_text()
@@ -37,7 +38,7 @@ async function apiRequest<T>(path:string, options:unknown):Promise<T> {
             path=Path(directory)/'client.ts';path.write_text(source+'\nexport {sent};\n')
             script=f'''import {{AgentActions,performAgentAction,reviewRevisionForCard,sent}} from {json.dumps(path.as_uri())};
 const digest='a'.repeat(64);
-const run={{id:'review-id',phase:'review',status:'succeeded',card_revision:1,result_metadata:{{}},independent_review:{{candidate_digest:digest,decision:'request_changes',findings:[{{issue:'context',required_change:'inspect'}},{{issue:'defect',required_change:'fix'}}]}}}};
+const run={{id:'review-id',phase:'review',status:'succeeded',card_revision:1,result_metadata:{{}},independent_review:{{candidate_digest:digest,decision:'request_changes',findings:[{{issue:'observation',blocking:false,required_change:null}},{{issue:'defect',blocking:true,required_change:'fix'}}]}}}};
 const card={{id:'card-id',revision:1,status:'review_corrections_paused',allowed_actions:[AgentActions.CONTINUE_CORRECTIONS],latest_run:run,runs:[run]}};
 const revision=reviewRevisionForCard(card,{{0:false}},'The first finding was a source-context omission; correct the real defect.');
 await performAgentAction(card,AgentActions.CONTINUE_CORRECTIONS,'Correct real defect',revision);

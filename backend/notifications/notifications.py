@@ -69,6 +69,10 @@ def agent_status_notification(
     if frontend_build_ready:
         title = "Frontend build is ready"
         body = f"A frontend update for {card_title} has been deployed and is ready."
+    elif (status == "awaiting_feedback" and phase == "review"
+          and (metadata or {}).get("independent_review", {}).get("decision") == "operator_escalation"):
+        title = "Agent needs a scope decision"
+        body = f"{card_title} has a review blocker that requires a decision about the approved scope. No implementation correction was queued."
     elif status == "awaiting_feedback":
         title = "Agent needs feedback"
         body = f"{card_title} needs your feedback before the agent can continue."
