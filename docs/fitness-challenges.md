@@ -73,6 +73,64 @@ Photo publication and deletion use durable cleanup intents and a periodic
 reconciler. A session advisory lock prevents cleanup from racing an active
 upload. Keep media backups across application rollback windows.
 
+## Opt-in percentage weight challenges
+
+The third predefined type is `percentage_weight_loss`. Administrators choose
+the name, optional description, inclusive dates, participants, a Monday=0 to
+Sunday=6 weekly check-in day, and an optional percentage goal. Administrator
+selection allows a person to see the challenge; it does not create a weigh-in
+or enroll that person in the ranking. RemiHub administrators select appropriate
+adult participants. There is no age or attestation data collection.
+
+Participants enter pounds manually at `/fitness-challenges/{id}/weighins`.
+One check-in is allowed per local date, including a starting check-in. Dates
+must be within the challenge and cannot be in the future in the configured
+Fitness timezone. The earliest eligible check-in is the starting weight, and
+the latest eligible check-in is the current weight. Percentage lost is
+`(starting - current) / starting * 100`; a gain is negative. The optional
+goal does not change that calculation. Weekly check-in day is a reminder,
+not a restriction on when a participant may record a measurement. The weekly
+status distinguishes an upcoming check-in day, a recorded check-in, and a
+past period without a check-in. The owner sees their own history, chart, and
+weekly status. Completed results use
+measurements through the deadline; corrections update those results.
+
+Weight records are kept in separate tables and are never returned by the
+shared `/entries` feed. The owner-only weigh-in endpoint requires both module
+access and current challenge membership, including for an administrator who
+is also a participant. Challenge administrators can manage participants but
+cannot read someone else's private weigh-ins. The challenge list and detail
+return only the requesting member's roster identity, while administrators get
+the roster needed to manage membership. Rankings are returned only to current
+challenge members; a nonmember administrator sees an empty ranking. Shared
+rankings contain only current
+members with `share_percentage=true` and a valid starting weight. They return
+percentage progress and display name by default. Current weight and absolute
+change require separate choices. Email, starting weight, and history are never
+included. Each weigh-in photo requires its own sharing choice. Both photo
+variants require viewer membership, including for administrators, and recheck
+sharing when requested; the media directory
+stays private and responses use `Cache-Control: private, no-store`.
+
+Turning competition sharing off clears extra-field choices and all photo
+sharing flags. Removing a member deletes consent and clears photo sharing but
+retains private records, inaccessible until membership is restored. Rejoining
+does not restore sharing. Photo sharing locks the competition consent row so
+a concurrent opt-out clears the photo choice before either request completes.
+The same live consent rules apply after completion.
+The private photo cleanup reconciler covers both activity and weigh-in photos.
+
+Migration `0035_fitness_weight_challenges` is additive and must follow the
+deployed distance and weekly challenge foundation. Run focused challenge tests,
+backend compilation, and portal build/lint. Independent Reviewer and QA should
+check cross-participant record access, photo originals and thumbnails, opt-out,
+membership removal and re-addition, completed rankings, and both older types.
+After QA and separate production approval, RemiHub applies the migration and
+deploys. Keep database and media backups together. Once weight challenges
+exist, old application code cannot represent them; prefer a reviewed forward
+fix. The down migration discards private records and photos and needs a
+separately approved backup and recovery plan. No Android release is involved.
+
 ## Validation and rollout
 
 Run `python -m unittest tests.test_fitness_challenges -v`, backend compilation,

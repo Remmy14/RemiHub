@@ -10,6 +10,7 @@ import {
   updateEntry, uploadPhoto,
 } from "./api/fitnessChallengesApi";
 import type { Challenge, Entry, Photo } from "./api/fitnessChallengesApi";
+import WeightChallengePanel from "./WeightChallengePanel";
 
 function PhotoImage({ url, alt, className }: { url: string; alt: string; className: string }) {
   const [src, setSrc] = useState<string>();
@@ -69,6 +70,8 @@ export default function FitnessChallengesScreen() {
   const [challengeType, setChallengeType] = useState<Challenge["challenge_type"]>("cumulative_distance");
   const [activityDescription, setActivityDescription] = useState("");
   const [weeklyGoal, setWeeklyGoal] = useState("3");
+  const [checkinDay, setCheckinDay] = useState("0");
+  const [weightGoal, setWeightGoal] = useState("");
   const [startDate, setStartDate] = useState(dateToday());
   const [deadline, setDeadline] = useState(dateToday());
   const [target, setTarget] = useState("50");
@@ -88,7 +91,8 @@ export default function FitnessChallengesScreen() {
     }
   }
   async function loadDetail(id: string) {
-    const [item, rows] = await Promise.all([challenge(id), entries(id)]);
+    const item = await challenge(id);
+    const rows = item.challenge_type === "percentage_weight_loss" ? [] : await entries(id);
     setDetail(item); setFeed(rows); setOffset(rows.length);
     return item;
   }
@@ -107,6 +111,7 @@ export default function FitnessChallengesScreen() {
     setChallengeType(item?.challenge_type || "cumulative_distance");
     setActivity(item?.activity || "Walking"); setActivityDescription(item?.activity_description || "");
     setWeeklyGoal(String(item?.required_workouts_per_week || 3)); setStartDate(item?.start_date || dateToday());
+    setCheckinDay(String(item?.weekly_checkin_day ?? 0)); setWeightGoal(item?.target_weight_loss_percent == null ? "" : String(item.target_weight_loss_percent));
     setDeadline(item?.deadline || dateToday()); setTarget(String(item?.target_distance_miles || 50));
     setParticipantIds(item?.participants?.map((person) => person.user_id) || []);
   }
@@ -114,7 +119,9 @@ export default function FitnessChallengesScreen() {
     event.preventDefault(); setBusy(true); setError("");
     try {
       const data = { name, description: description || null, start_date: startDate, deadline,
-        ...(challengeType === "weekly_workouts"
+        ...(challengeType === "percentage_weight_loss"
+          ? { weekly_checkin_day: Number(checkinDay), target_weight_loss_percent: weightGoal ? Number(weightGoal) : null }
+          : challengeType === "weekly_workouts"
           ? { activity_description: activityDescription || null, required_workouts_per_week: Number(weeklyGoal) }
           : { activity, target_distance_miles: Number(target) }) };
       if (editingChallenge && selected) {
@@ -176,6 +183,7 @@ export default function FitnessChallengesScreen() {
       <h2 className="text-xl font-bold">{editingChallenge ? "Manage challenge" : "New challenge"}</h2>
       {!editingChallenge && <label className="block">Goal type<select className={inputClass} value={challengeType} onChange={(e) => setChallengeType(e.target.value as Challenge["challenge_type"])}>
         <option value="cumulative_distance">Cumulative distance</option><option value="weekly_workouts">Weekly workouts</option>
+        <option value="percentage_weight_loss">Percentage weight loss</option>
       </select></label>}
       <div className="grid gap-4 sm:grid-cols-2">
         <label>Name<input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} required maxLength={160} /></label>
@@ -183,7 +191,10 @@ export default function FitnessChallengesScreen() {
         <label>Start date<input className={inputClass} type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required /></label>
         <label>Deadline<input className={inputClass} type="date" min={startDate} value={deadline} onChange={(e) => setDeadline(e.target.value)} required /></label>
         {challengeType === "cumulative_distance" ? <label>Target miles per participant<input className={inputClass} type="number" min="0.01" step="0.01" value={target} onChange={(e) => setTarget(e.target.value)} required /></label>
-          : <label>Required workouts per week<input className={inputClass} type="number" min="1" max="1000" step="1" value={weeklyGoal} onChange={(e) => setWeeklyGoal(e.target.value)} required /></label>}
+          : challengeType === "weekly_workouts" ? <label>Required workouts per week<input className={inputClass} type="number" min="1" max="1000" step="1" value={weeklyGoal} onChange={(e) => setWeeklyGoal(e.target.value)} required /></label>
+          : <><label>Weekly check-in day<select className={inputClass} value={checkinDay} onChange={(e) => setCheckinDay(e.target.value)}>
+            {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((day, index) => <option key={day} value={index}>{day}</option>)}
+          </select></label><label>Percentage goal (optional)<input className={inputClass} type="number" min="0.01" max="100" step="0.01" value={weightGoal} onChange={(e) => setWeightGoal(e.target.value)} /></label></>}
       </div>
       {challengeType === "weekly_workouts" && <label className="block">Activity description (optional)<textarea className={inputClass} value={activityDescription} onChange={(e) => setActivityDescription(e.target.value)} maxLength={4000} /></label>}
       <label className="block">Description (optional)<textarea className={inputClass} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={4000} /></label>
@@ -203,8 +214,8 @@ export default function FitnessChallengesScreen() {
           <h2 className="mb-2 text-lg font-bold capitalize">{status}</h2>
           <div className="space-y-2">{list.filter((item) => item.status === status).map((item) => <button key={item.id} onClick={() => selectChallenge(item.id)}
             className={`w-full rounded-xl border p-3 text-left shadow-sm ${selected === item.id ? "border-blue-600 bg-blue-50" : "bg-white"}`}>
-            <span className="block font-bold">{item.name}</span><span className="text-sm text-slate-600">{item.challenge_type === "weekly_workouts" ? `${item.required_workouts_per_week} workouts/week` : `${item.activity} · ${miles(item.target_distance_miles || 0)} miles`} · Ends {item.deadline}</span>
-            {item.participants?.map((person) => <span key={person.user_id} className="mt-2 block text-xs text-slate-600">
+            <span className="block font-bold">{item.name}</span><span className="text-sm text-slate-600">{item.challenge_type === "percentage_weight_loss" ? "Private check-ins · opt-in ranking" : item.challenge_type === "weekly_workouts" ? `${item.required_workouts_per_week} workouts/week` : `${item.activity} · ${miles(item.target_distance_miles || 0)} miles`} · Ends {item.deadline}</span>
+            {item.challenge_type !== "percentage_weight_loss" && item.participants?.map((person) => <span key={person.user_id} className="mt-2 block text-xs text-slate-600">
               <span className="flex justify-between gap-2"><span>{label(person.display_name, person.email)}</span><span>{item.challenge_type === "weekly_workouts" ? person.current_week ? `${person.current_week.workout_count}/${person.current_week.required_workouts} this week` : `${person.total_workouts ?? 0} workouts` : `${miles(person.total_distance_miles || 0)} mi · ${person.percent_complete}%`}</span></span>
               <span className="mt-1 block h-2 rounded-full bg-slate-200"><span className="block h-full rounded-full bg-blue-600" style={{ width: `${Math.min(100, person.percent_complete ?? person.current_week?.percent_complete ?? 0)}%` }} /></span>
             </span>)}
@@ -213,7 +224,10 @@ export default function FitnessChallengesScreen() {
         {list.length === 0 && <p className="text-slate-600">No challenges available yet.</p>}
       </aside>
       <div className="space-y-6">
-        {detail ? <>
+        {detail?.challenge_type === "percentage_weight_loss" ? <>
+          {admin && <button className="font-semibold text-blue-700" onClick={() => beginAdmin(detail)}>Manage challenge</button>}
+          <WeightChallengePanel key={detail.id} challenge={detail} userId={user?.id} refreshChallenge={async () => { await loadDetail(detail.id); await loadList(); }} />
+        </> : detail ? <>
           <section className="rounded-xl border bg-white p-5 shadow-sm">
             <div className="flex flex-wrap justify-between gap-2"><div><h2 className="text-2xl font-black">{detail.name}</h2><p className="text-slate-600">{detail.start_date} to {detail.deadline} · {detail.challenge_type === "weekly_workouts" ? `${detail.required_workouts_per_week} workouts/week` : `${detail.activity} · ${miles(detail.target_distance_miles || 0)} miles each`}</p></div>
               {admin && <button className="font-semibold text-blue-700" onClick={() => beginAdmin(detail)}>Manage</button>}</div>

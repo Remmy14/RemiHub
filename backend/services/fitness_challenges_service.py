@@ -47,7 +47,7 @@ def _one(cur, sql, params, message="Challenge not found"):
 
 def _public_challenge(row):
     result = dict(row)
-    if result["challenge_type"] == "weekly_workouts":
+    if result["challenge_type"] in ("weekly_workouts", "percentage_weight_loss"):
         result["activity"] = None
         result["target_distance_miles"] = None
     return result
@@ -93,13 +93,13 @@ def create(values, participants):
         row = _one(cur, """
             INSERT INTO public.fitness_challenges
                 (name, description, challenge_type, activity, activity_description, start_date, deadline,
-                 target_distance_miles, required_workouts_per_week)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *
+                 target_distance_miles, required_workouts_per_week, weekly_checkin_day, target_weight_loss_percent)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *
             """, (values["name"], values.get("description"), values["challenge_type"],
-                  "Workout" if values["challenge_type"] == "weekly_workouts" else values["activity"],
+                  "Workout" if values["challenge_type"] == "weekly_workouts" else "Weight check-in" if values["challenge_type"] == "percentage_weight_loss" else values["activity"],
                   values.get("activity_description"), values["start_date"], values["deadline"],
-                  Decimal("1") if values["challenge_type"] == "weekly_workouts" else values["target_distance_miles"],
-                  values.get("required_workouts_per_week")))
+                  Decimal("1") if values["challenge_type"] != "cumulative_distance" else values["target_distance_miles"],
+                  values.get("required_workouts_per_week"), values.get("weekly_checkin_day"), values.get("target_weight_loss_percent")))
         cur.executemany("INSERT INTO public.fitness_challenge_memberships(challenge_id,user_id) VALUES (%s,%s)",
                         [(row["id"], member) for member in ids])
     return _public_challenge(row)
@@ -112,10 +112,12 @@ def update(challenge_id, values):
         if any(merged[key] is None for key in ("name", "start_date", "deadline")):
             raise Conflict("Required challenge fields cannot be cleared")
         if original["challenge_type"] == "cumulative_distance":
-            if merged["activity"] is None or merged["target_distance_miles"] is None or merged["required_workouts_per_week"] is not None or merged["activity_description"] is not None:
+            if merged["activity"] is None or merged["target_distance_miles"] is None or merged["required_workouts_per_week"] is not None or merged["activity_description"] is not None or merged.get("weekly_checkin_day") is not None or merged.get("target_weight_loss_percent") is not None:
                 raise Conflict("Invalid distance challenge configuration")
-        elif merged["required_workouts_per_week"] is None or "activity" in values or "target_distance_miles" in values:
+        elif original["challenge_type"] == "weekly_workouts" and (merged["required_workouts_per_week"] is None or "activity" in values or "target_distance_miles" in values or "weekly_checkin_day" in values or "target_weight_loss_percent" in values):
             raise Conflict("Invalid weekly workout configuration")
+        elif original["challenge_type"] == "percentage_weight_loss" and (merged.get("weekly_checkin_day") is None or any(key in values for key in ("activity", "activity_description", "target_distance_miles", "required_workouts_per_week"))):
+            raise Conflict("Invalid weight challenge configuration")
         if merged["deadline"] < merged["start_date"]:
             raise Conflict("Deadline must be on or after start date")
         if "start_date" in values or "deadline" in values:
@@ -124,6 +126,12 @@ def update(challenge_id, values):
                 (challenge_id, merged["start_date"], merged["deadline"]))
             if cur.fetchone():
                 raise Conflict("Challenge dates must include existing activities")
+            if original["challenge_type"] == "percentage_weight_loss":
+                cur.execute("""SELECT 1 FROM public.fitness_challenge_weighins
+                    WHERE challenge_id=%s AND (checkin_date<%s OR checkin_date>%s) LIMIT 1""",
+                    (challenge_id, merged["start_date"], merged["deadline"]))
+                if cur.fetchone():
+                    raise Conflict("Challenge dates must include existing check-ins")
         if not values:
             return _public_challenge(original)
         columns = list(values)
@@ -136,8 +144,15 @@ def replace_participants(challenge_id, participants):
     with transaction() as cur:
         assert_challenge(cur, challenge_id, "", True)
         ids = _validate_members(cur, participants)
+        # Membership deletion cascades consent first. Clearing photo flags
+        # afterwards keeps the lock order consistent with photo sharing and
+        # prevents rejoining from restoring an earlier photo choice.
         cur.execute("DELETE FROM public.fitness_challenge_memberships WHERE challenge_id=%s AND NOT (user_id = ANY(%s::uuid[]))",
                     (challenge_id, ids))
+        cur.execute("""UPDATE public.fitness_challenge_weighin_photos p SET share_photo=false
+            FROM public.fitness_challenge_weighins w
+            WHERE p.weighin_id=w.id AND p.challenge_id=%s
+            AND NOT (w.user_id = ANY(%s::uuid[]))""", (challenge_id, ids))
         cur.executemany("""INSERT INTO public.fitness_challenge_memberships(challenge_id,user_id)
                            VALUES (%s,%s) ON CONFLICT DO NOTHING""",
                         [(challenge_id, member) for member in ids])
@@ -145,6 +160,7 @@ def replace_participants(challenge_id, participants):
 
 
 def list_challenges(user_id, admin=False):
+    from backend.services import fitness_challenges_weight as weight
     with transaction() as cur:
         cur.execute("""SELECT c.* FROM public.fitness_challenges c
             WHERE %s OR EXISTS (SELECT 1 FROM public.fitness_challenge_memberships m
@@ -166,10 +182,19 @@ def list_challenges(user_id, admin=False):
                 WHERE m.challenge_id=ANY(%s::uuid[]) GROUP BY m.challenge_id,u.id
                 ORDER BY m.challenge_id,lower(u.email)""", ([str(row["id"]) for row in rows],))
             members = cur.fetchall()
+            member_keys = {(str(member["challenge_id"]), str(member["user_id"])) for member in members}
             counts = _weekly_counts_for_challenges(cur, [row["id"] for row in rows if row["challenge_type"] == "weekly_workouts"])
             for member in members:
                 challenge = by_id[member["challenge_id"]]
-                challenge["participants"].append(_progress(member, challenge, today) if challenge["challenge_type"] == "cumulative_distance" else _weekly_progress(member, challenge, today, counts.get((challenge["id"], member["user_id"]), {}), False))
+                if challenge["challenge_type"] == "percentage_weight_loss":
+                    if admin or str(member["user_id"]) == str(user_id):
+                        challenge["participants"].append({key: member[key] for key in ("user_id", "display_name", "email")})
+                else:
+                    challenge["participants"].append(_progress(member, challenge, today) if challenge["challenge_type"] == "cumulative_distance" else _weekly_progress(member, challenge, today, counts.get((challenge["id"], member["user_id"]), {}), False))
+            for challenge in rows:
+                if challenge["challenge_type"] == "percentage_weight_loss":
+                    challenge["rankings"] = (weight.rankings(cur, challenge)
+                        if (str(challenge["id"]), str(user_id)) in member_keys else [])
         return [_public_challenge(row) for row in rows]
 
 
@@ -237,6 +262,7 @@ def _weekly_progress(record, challenge, today, daily_counts, include_history=Tru
 
 
 def detail(challenge_id, user_id, admin=False):
+    from backend.services import fitness_challenges_weight as weight
     with transaction() as cur:
         challenge = assert_challenge(cur, challenge_id, user_id, admin)
         cur.execute("""SELECT u.id AS user_id,u.display_name,u.email,
@@ -248,10 +274,16 @@ def detail(challenge_id, user_id, admin=False):
         today = current_fitness_date()
         members = cur.fetchall()
         counts = _weekly_counts_for_challenges(cur, [challenge["id"]] if challenge["challenge_type"] == "weekly_workouts" else [])
-        challenge["participants"] = [
-            _progress(record, challenge, today) if challenge["challenge_type"] == "cumulative_distance"
-            else _weekly_progress(record, challenge, today, counts.get((challenge["id"], record["user_id"]), {}))
-            for record in members]
+        if challenge["challenge_type"] == "percentage_weight_loss":
+            challenge["participants"] = [{key: record[key] for key in ("user_id", "display_name", "email")}
+                for record in members if admin or str(record["user_id"]) == str(user_id)]
+            challenge["rankings"] = (weight.rankings(cur, challenge)
+                if any(str(record["user_id"]) == str(user_id) for record in members) else [])
+        else:
+            challenge["participants"] = [
+                _progress(record, challenge, today) if challenge["challenge_type"] == "cumulative_distance"
+                else _weekly_progress(record, challenge, today, counts.get((challenge["id"], record["user_id"]), {}))
+                for record in members]
         challenge["status"] = "upcoming" if today < challenge["start_date"] else "completed" if today > challenge["deadline"] else "active"
         challenge["today"] = today
         return _public_challenge(challenge)
@@ -260,6 +292,8 @@ def detail(challenge_id, user_id, admin=False):
 def list_entries(challenge_id, user_id, admin=False, limit=50, offset=0):
     with transaction() as cur:
         challenge = assert_challenge(cur, challenge_id, user_id, admin)
+        if challenge["challenge_type"] == "percentage_weight_loss":
+            raise NotFound("Activity feed is unavailable for this challenge")
         cur.execute("""SELECT e.*,u.display_name,u.email FROM public.fitness_challenge_entries e
             JOIN public.remihub_users u ON u.id=e.user_id WHERE e.challenge_id=%s
             ORDER BY e.activity_date DESC,e.created_at DESC,e.id DESC LIMIT %s OFFSET %s""",
@@ -280,6 +314,8 @@ def list_entries(challenge_id, user_id, admin=False, limit=50, offset=0):
 def create_entry(challenge_id, user_id, values):
     with transaction() as cur:
         challenge = assert_challenge(cur, challenge_id, user_id)
+        if challenge["challenge_type"] == "percentage_weight_loss":
+            raise NotFound("Activity feed is unavailable for this challenge")
         if not challenge["start_date"] <= values["activity_date"] <= challenge["deadline"]:
             raise Conflict("Activity date must be within challenge dates")
         if challenge["challenge_type"] == "weekly_workouts":
@@ -300,6 +336,8 @@ def update_entry(challenge_id, entry_id, user_id, values):
         raise Conflict("Activity date cannot be cleared")
     with transaction() as cur:
         challenge = assert_challenge(cur, challenge_id, user_id)
+        if challenge["challenge_type"] == "percentage_weight_loss":
+            raise NotFound("Activity feed is unavailable for this challenge")
         entry = assert_entry(cur, challenge_id, entry_id, user_id, owner=True)
         merged = {**entry, **values}
         if challenge["challenge_type"] == "weekly_workouts":
@@ -321,6 +359,9 @@ def update_entry(challenge_id, entry_id, user_id, values):
 
 def delete_entry(challenge_id, entry_id, user_id):
     with transaction() as cur:
+        challenge = assert_challenge(cur, challenge_id, user_id)
+        if challenge["challenge_type"] == "percentage_weight_loss":
+            raise NotFound("Activity feed is unavailable for this challenge")
         assert_entry(cur, challenge_id, entry_id, user_id, owner=True)
         cur.execute("""INSERT INTO public.fitness_challenge_photo_cleanup(storage_key)
             SELECT storage_key FROM public.fitness_challenge_photos WHERE entry_id=%s ON CONFLICT DO NOTHING""", (entry_id,))

@@ -4,6 +4,7 @@ from __future__ import annotations
 import unittest
 import io
 import random
+import threading
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -32,6 +33,8 @@ from backend.core.auth import AuthenticatedPrincipal, require_module_access
 from backend.models.fitness_challenges_models import ChallengeCreate
 from backend.routers import fitness_challenges as router
 from backend.services import fitness_challenges_media as media
+from backend.services import fitness_challenges_weight as weight
+from backend.services import fitness_challenges_weight_media as weight_media
 from backend.services import adventures_media as image_conventions
 from backend.services import fitness_challenges_service as service
 from backend.services.fitness_service import current_fitness_date
@@ -63,6 +66,225 @@ class Cursor:
 
 
 class ChallengeTests(unittest.TestCase):
+    def test_weight_contract_requires_weekday_and_rejects_distance_fields(self):
+        payload = {"name": "Personal progress", "challenge_type": "percentage_weight_loss",
+                   "start_date": "2026-12-01", "deadline": "2026-12-31",
+                   "participant_ids": [USER], "weekly_checkin_day": 2}
+        self.assertEqual(ChallengeCreate(**payload).target_weight_loss_percent, None)
+        with self.assertRaises(ValueError):
+            ChallengeCreate(**{**payload, "weekly_checkin_day": None})
+        with self.assertRaises(ValueError):
+            ChallengeCreate(**{**payload, "target_distance_miles": "10"})
+        with self.assertRaises(ValueError):
+            ChallengeCreate(**{**payload, "target_weight_loss_percent": "101"})
+
+    def test_weight_history_owner_guard_checks_membership_even_for_admin(self):
+        cur = Cursor([{"challenge_type": "percentage_weight_loss"}, None])
+        with self.assertRaises(service.NotFound):
+            weight.assert_owner(cur, CHALLENGE, USER)
+        self.assertIn("fitness_challenge_memberships", cur.queries[-1][0])
+        self.assertEqual(cur.queries[-1][1], (CHALLENGE, USER))
+
+    def test_weight_detail_hides_nonsharer_roster_from_members(self):
+        challenge = {"id": UUID(CHALLENGE), "challenge_type": "percentage_weight_loss",
+                     "start_date": date(2026, 12, 1), "deadline": date(2026, 12, 31)}
+        members = [{"user_id": UUID(USER), "display_name": "A", "email": "a@example.invalid"},
+                   {"user_id": UUID(OTHER), "display_name": "B", "email": "b@example.invalid"}]
+        cur = Cursor([challenge, members])
+        @contextmanager
+        def tx():
+            yield cur
+        with patch.object(service, "transaction", tx), patch.object(service, "current_fitness_date", return_value=date(2026, 12, 2)), patch.object(weight, "rankings", return_value=[]):
+            result = service.detail(CHALLENGE, USER)
+        self.assertEqual([row["user_id"] for row in result["participants"]], [UUID(USER)])
+        self.assertNotIn("b@example.invalid", str(result))
+
+    def test_nonmember_admin_gets_roster_but_no_weight_rankings_in_detail_or_list(self):
+        challenge = {"id": UUID(CHALLENGE), "challenge_type": "percentage_weight_loss",
+                     "start_date": date(2026, 12, 1), "deadline": date(2026, 12, 31)}
+        member = {"challenge_id": UUID(CHALLENGE), "user_id": UUID(OTHER),
+                  "display_name": "B", "email": "b@example.invalid",
+                  "total_distance_miles": Decimal("0")}
+        cursors = [Cursor([challenge.copy(), [member]]), Cursor([[challenge.copy()], [member]])]
+        @contextmanager
+        def tx():
+            yield cursors.pop(0)
+        with patch.object(service, "transaction", tx), patch.object(service, "current_fitness_date", return_value=date(2026, 12, 2)), patch.object(weight, "rankings") as rankings:
+            detail = service.detail(CHALLENGE, USER, admin=True)
+            listed = service.list_challenges(USER, admin=True)
+        rankings.assert_not_called()
+        self.assertEqual(detail["rankings"], [])
+        self.assertEqual(listed[0]["rankings"], [])
+        self.assertEqual(detail["participants"][0]["user_id"], UUID(OTHER))
+        self.assertEqual(listed[0]["participants"][0]["user_id"], UUID(OTHER))
+
+    def test_rankings_project_only_separately_consented_fields(self):
+        challenge = {"id": CHALLENGE, "start_date": date(2026, 12, 1), "deadline": date(2026, 12, 31)}
+        rows = [
+            {"user_id": UUID(USER), "display_name": "A", "share_current_weight": False,
+             "share_absolute_change": False, "weighin_id": ENTRY, "checkin_date": date(2026, 12, 1), "weight_lb": Decimal("200")},
+            {"user_id": UUID(USER), "display_name": "A", "share_current_weight": False,
+             "share_absolute_change": False, "weighin_id": ENTRY, "checkin_date": date(2026, 12, 8), "weight_lb": Decimal("190")},
+        ]
+        cur = Cursor([rows, []])
+        with patch.object(weight, "current_fitness_date", return_value=date(2026, 12, 9)):
+            result = weight.rankings(cur, challenge)
+        self.assertEqual(result, [{"user_id": UUID(USER), "display_name": "A", "percentage_lost": Decimal("5.0")}])
+        self.assertIn("c.share_percentage", cur.queries[0][0])
+        self.assertNotIn("weight_lb", str(result))
+
+    def test_weight_progress_allows_gain_and_completed_window(self):
+        self.assertEqual(weight._percent(Decimal("200"), Decimal("210")), Decimal("-5.0"))
+        challenge = {"id": CHALLENGE, "start_date": date(2026, 12, 1), "deadline": date(2026, 12, 10)}
+        row = {"user_id": UUID(USER), "display_name": "A", "share_current_weight": False,
+               "share_absolute_change": False, "weighin_id": ENTRY, "checkin_date": date(2026, 12, 1),
+               "weight_lb": Decimal("200")}
+        cur = Cursor([[row]])
+        with patch.object(weight, "current_fitness_date", return_value=date(2026, 12, 20)):
+            result = weight.rankings(cur, challenge)
+        self.assertEqual(result[0]["percentage_lost"], Decimal("0.0"))
+        self.assertEqual(cur.queries[0][1][-1], date(2026, 12, 10))
+
+    def test_weight_photo_is_denied_without_photo_and_competition_consent(self):
+        photo = {"user_id": OTHER, "share_photo": False, "storage_key": ENTRY}
+        cur = Cursor([photo])
+        with patch.object(weight_media.weight, "assert_owner", return_value={"id": CHALLENGE}):
+            with self.assertRaises(service.NotFound):
+                weight_media._photo(cur, CHALLENGE, ENTRY, OTHER, USER)
+        photo["share_photo"] = True
+        cur = Cursor([photo, {"present": True}])
+        with patch.object(weight_media.weight, "assert_owner", return_value={"id": CHALLENGE}):
+            self.assertEqual(weight_media._photo(cur, CHALLENGE, ENTRY, OTHER, USER)["storage_key"], ENTRY)
+        cur = Cursor([photo, None])
+        with patch.object(weight_media.weight, "assert_owner", return_value={"id": CHALLENGE}):
+            with self.assertRaises(service.NotFound):
+                weight_media._photo(cur, CHALLENGE, ENTRY, OTHER, USER)
+
+    def test_administrator_without_membership_cannot_fetch_shared_weight_photo(self):
+        cur = Cursor([None])
+        with self.assertRaises(service.NotFound):
+            weight_media._photo(cur, CHALLENGE, ENTRY, OTHER, USER, admin=True)
+        self.assertEqual(len(cur.queries), 1)
+        self.assertIn("fitness_challenge_memberships", cur.queries[0][0])
+        self.assertEqual(cur.queries[0][1], (CHALLENGE, False, USER))
+
+    def test_owner_can_fetch_private_weight_photo_while_a_member(self):
+        photo = {"user_id": USER, "share_photo": False, "storage_key": ENTRY}
+        cur = Cursor([photo])
+        with patch.object(weight_media.weight, "assert_owner", return_value={"id": CHALLENGE}):
+            self.assertEqual(weight_media._photo(cur, CHALLENGE, ENTRY, OTHER, USER)["storage_key"], ENTRY)
+        self.assertEqual(len(cur.queries), 1)
+
+    def test_weekly_status_changes_after_missed_checkin_day(self):
+        challenge = {"start_date": date(2026, 12, 1), "deadline": date(2026, 12, 31),
+                     "weekly_checkin_day": 2}  # Wednesday
+        self.assertEqual(weight._checkin_status(challenge, [], date(2026, 12, 2)), "due")
+        self.assertEqual(weight._checkin_status(challenge, [], date(2026, 12, 3)), "no_checkin_recorded")
+        self.assertEqual(weight._checkin_status(challenge, [date(2026, 12, 3)], date(2026, 12, 3)), "recorded")
+        self.assertEqual(weight._checkin_status(challenge, [], date(2026, 12, 9)), "due")
+
+    def test_opt_out_clears_extra_fields_and_photo_sharing(self):
+        cur = Cursor([{"share_percentage": False, "share_current_weight": False,
+                       "share_absolute_change": False}])
+        @contextmanager
+        def tx():
+            yield cur
+        with patch.object(weight.challenges, "transaction", tx), patch.object(weight, "assert_owner"):
+            result = weight.set_consent(CHALLENGE, USER, {"share_percentage": False,
+                "share_current_weight": True, "share_absolute_change": True})
+        self.assertFalse(result["share_percentage"])
+        self.assertIn("INSERT INTO public.fitness_challenge_weight_consent", cur.queries[0][0])
+        self.assertIn("SET share_photo=false", cur.queries[1][0])
+        self.assertEqual(cur.queries[0][1][-3:], (False, False, False))
+
+    def test_photo_share_then_opt_out_then_opt_in_does_not_restore_photo(self):
+        state = {"consent": True, "photo": False}
+        consent_lock = threading.Lock()
+        share_read = threading.Event()
+        release_share = threading.Event()
+        opt_out_attempted = threading.Event()
+        opt_out_done = threading.Event()
+        errors = []
+
+        class SharingCursor:
+            def __init__(self):
+                self.locked = False
+                self.next_row = None
+
+            def execute(self, sql, args):
+                if "SELECT 1 FROM public.fitness_challenge_weight_consent" in sql:
+                    self.assert_locked_sql(sql)
+                    consent_lock.acquire()
+                    self.locked = True
+                    self.next_row = {"present": True} if state["consent"] else None
+                elif "INSERT INTO public.fitness_challenge_weight_consent" in sql:
+                    if args[2] is False:
+                        opt_out_attempted.set()
+                    consent_lock.acquire()
+                    self.locked = True
+                    state["consent"] = args[2]
+                    self.next_row = {"share_percentage": args[2], "share_current_weight": args[3],
+                                     "share_absolute_change": args[4]}
+                elif "SET share_photo=false" in sql:
+                    state["photo"] = False
+                elif "SET share_photo=%s" in sql:
+                    state["photo"] = args[0]
+                else:
+                    raise AssertionError(sql)
+
+            @staticmethod
+            def assert_locked_sql(sql):
+                if "FOR UPDATE" not in sql:
+                    raise AssertionError("Photo sharing must lock consent before reading it")
+
+            def fetchone(self):
+                if self.next_row and "present" in self.next_row:
+                    share_read.set()
+                    if not release_share.wait(2):
+                        raise AssertionError("Timed out waiting to resume photo sharing")
+                return self.next_row
+
+        @contextmanager
+        def tx():
+            cur = SharingCursor()
+            try:
+                yield cur
+            finally:
+                if cur.locked:
+                    consent_lock.release()
+
+        def run(fn):
+            try:
+                fn()
+            except Exception as exc:
+                errors.append(exc)
+
+        with patch.object(weight.challenges, "transaction", tx), patch.object(weight, "assert_owner"), patch.object(weight_media, "_photo", return_value={"user_id": USER}):
+            sharing = threading.Thread(target=lambda: run(lambda: weight_media.set_sharing(CHALLENGE, ENTRY, OTHER, USER, True)))
+            opt_out = threading.Thread(target=lambda: run(lambda: (weight.set_consent(CHALLENGE, USER, {
+                "share_percentage": False, "share_current_weight": False, "share_absolute_change": False}), opt_out_done.set())))
+            sharing.start()
+            self.assertTrue(share_read.wait(2))
+            opt_out.start()
+            self.assertTrue(opt_out_attempted.wait(2))
+            self.assertFalse(opt_out_done.is_set())
+            release_share.set()
+            sharing.join(2)
+            opt_out.join(2)
+            self.assertFalse(sharing.is_alive() or opt_out.is_alive())
+            self.assertEqual(errors, [])
+            self.assertFalse(state["photo"])
+            weight.set_consent(CHALLENGE, USER, {"share_percentage": True,
+                "share_current_weight": False, "share_absolute_change": False})
+            self.assertTrue(state["consent"])
+            self.assertFalse(state["photo"])
+
+    def test_weight_routes_use_separate_photo_urls(self):
+        paths = {route.path for route in router.router.routes}
+        self.assertIn("/fitness-challenges/{challenge_id}/weighins", paths)
+        self.assertIn("/fitness-challenges/{challenge_id}/weight-consent", paths)
+        self.assertIn("/fitness-challenges/{challenge_id}/weighins/{weighin_id}/photos/{photo_id}/original", paths)
+
     def test_membership_predicate_is_required_for_member_object_lookup(self):
         cur = Cursor([None])
         with self.assertRaises(service.NotFound):

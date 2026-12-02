@@ -13,13 +13,22 @@ export type WeeklyResult = {
   required_workouts: number; workout_count: number; percent_complete: number; successful: boolean;
 };
 export type Challenge = {
-  id: string; name: string; description: string | null; challenge_type: "cumulative_distance" | "weekly_workouts";
+  id: string; name: string; description: string | null; challenge_type: "cumulative_distance" | "weekly_workouts" | "percentage_weight_loss";
   activity: string | null; activity_description: string | null;
   start_date: string; deadline: string; target_distance_miles: number | null;
   required_workouts_per_week: number | null;
+  weekly_checkin_day: number | null; target_weight_loss_percent: number | null;
+  rankings?: WeightRanking[];
   status: "active" | "upcoming" | "completed"; today: string; participants?: Participant[];
 };
 export type Photo = { id: string; thumbnail_url: string; original_url: string };
+export type WeightPhoto = Photo & { share_photo: boolean };
+export type Weighin = { id: string; checkin_date: string; weight_lb: number; photos: WeightPhoto[] };
+export type WeightConsent = { share_percentage: boolean; share_current_weight: boolean; share_absolute_change: boolean };
+export type WeightHistory = { weighins: Weighin[]; consent: WeightConsent; percentage_lost: number | null;
+  checkin_status: "upcoming" | "recorded" | "due" | "no_checkin_recorded" };
+export type WeightRanking = { user_id: string; display_name: string; percentage_lost: number;
+  current_weight_lb?: number; absolute_change_lb?: number; photos?: Photo[] };
 export type Entry = {
   id: string; user_id: string; display_name: string | null; email: string;
   activity_date: string; distance_miles: number | null; workout_details: string | null; duration_seconds: number | null;
@@ -29,6 +38,7 @@ type Envelope<T> = { success: true; data: T };
 const root = "/fitness-challenges";
 const path = (id: string) => `${root}/${encodeURIComponent(id)}`;
 const entryPath = (id: string, entryId: string) => `${path(id)}/entries/${encodeURIComponent(entryId)}`;
+const weighinPath = (id: string, weighinId: string) => `${path(id)}/weighins/${encodeURIComponent(weighinId)}`;
 
 export async function challenges() { return (await apiRequest<Envelope<Challenge[]>>(root)).data; }
 export async function challenge(id: string) { return (await apiRequest<Envelope<Challenge>>(path(id))).data; }
@@ -63,3 +73,30 @@ export async function deletePhoto(id: string, entryId: string, photoId: string) 
   await apiRequest<void>(`${entryPath(id, entryId)}/photos/${encodeURIComponent(photoId)}`, { method: "DELETE" });
 }
 export { authenticatedImageBlob };
+
+export async function weightHistory(id: string) {
+  return (await apiRequest<Envelope<WeightHistory>>(`${path(id)}/weighins`)).data;
+}
+export async function createWeighin(id: string, data: { checkin_date: string; weight_lb: number }) {
+  return (await apiRequest<Envelope<Weighin>>(`${path(id)}/weighins`, { method: "POST", body: JSON.stringify(data) })).data;
+}
+export async function updateWeighin(id: string, weighinId: string, data: { checkin_date: string; weight_lb: number }) {
+  return (await apiRequest<Envelope<Weighin>>(weighinPath(id, weighinId), { method: "PATCH", body: JSON.stringify(data) })).data;
+}
+export async function deleteWeighin(id: string, weighinId: string) {
+  await apiRequest<void>(weighinPath(id, weighinId), { method: "DELETE" });
+}
+export async function setWeightConsent(id: string, data: WeightConsent) {
+  return (await apiRequest<Envelope<WeightConsent>>(`${path(id)}/weight-consent`, { method: "PUT", body: JSON.stringify(data) })).data;
+}
+export async function uploadWeighinPhoto(id: string, weighinId: string, file: File) {
+  const body = new FormData(); body.append("file", file);
+  return (await apiRequest<Envelope<WeightPhoto>>(`${weighinPath(id, weighinId)}/photos`, { method: "POST", body })).data;
+}
+export async function shareWeighinPhoto(id: string, weighinId: string, photoId: string, share_photo: boolean) {
+  return (await apiRequest<Envelope<{ share_photo: boolean }>>(`${weighinPath(id, weighinId)}/photos/${encodeURIComponent(photoId)}`,
+    { method: "PATCH", body: JSON.stringify({ share_photo }) })).data;
+}
+export async function deleteWeighinPhoto(id: string, weighinId: string, photoId: string) {
+  await apiRequest<void>(`${weighinPath(id, weighinId)}/photos/${encodeURIComponent(photoId)}`, { method: "DELETE" });
+}

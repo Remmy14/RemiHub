@@ -182,7 +182,8 @@ def reconcile_cleanup():
             cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0)) AS acquired", (str(key),))
             if not cur.fetchone()["acquired"]:
                 continue
-            cur.execute("SELECT 1 FROM public.fitness_challenge_photos WHERE storage_key=%s", (key,))
+            cur.execute("""SELECT 1 FROM public.fitness_challenge_photos WHERE storage_key=%s
+                UNION ALL SELECT 1 FROM public.fitness_challenge_weighin_photos WHERE storage_key=%s""", (key, key))
             if cur.fetchone():
                 cur.execute("DELETE FROM public.fitness_challenge_photo_cleanup WHERE storage_key=%s", (key,))
                 continue

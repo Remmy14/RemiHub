@@ -12,12 +12,15 @@ from backend.core.auth import AuthenticatedPrincipal, require_admin_principal, r
 from backend.models import fitness_challenges_models as m
 from backend.services import fitness_challenges_media as media
 from backend.services import fitness_challenges_service as service
+from backend.services import fitness_challenges_weight as weight
+from backend.services import fitness_challenges_weight_media as weight_media
 
 
 class BoundedPhotoUploadRoute(APIRoute):
     def get_route_handler(self):
         handler = super().get_route_handler()
-        if self.path != "/fitness-challenges/{challenge_id}/entries/{entry_id}/photos" or "POST" not in self.methods:
+        if self.path not in ("/fitness-challenges/{challenge_id}/entries/{entry_id}/photos",
+                             "/fitness-challenges/{challenge_id}/weighins/{weighin_id}/photos") or "POST" not in self.methods:
             return handler
 
         async def bounded(request: Request):
@@ -160,3 +163,84 @@ def thumbnail(challenge_id: UUID, entry_id: UUID, photo_id: UUID,
 def original(challenge_id: UUID, entry_id: UUID, photo_id: UUID,
              principal: AuthenticatedPrincipal = Depends(require_current_principal)):
     return _send(challenge_id, entry_id, photo_id, principal, "original")
+
+
+@router.get("/{challenge_id}/weighins")
+def own_weighins(challenge_id: UUID, principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(weight.own_history, str(challenge_id), principal.id)
+
+
+@router.post("/{challenge_id}/weighins", status_code=201)
+def create_weighin(challenge_id: UUID, body: m.WeighinCreate,
+                   principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(weight.save_weighin, str(challenge_id), principal.id, body.model_dump())
+
+
+@router.patch("/{challenge_id}/weighins/{weighin_id}")
+def update_weighin(challenge_id: UUID, weighin_id: UUID, body: m.WeighinUpdate,
+                   principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(weight.save_weighin, str(challenge_id), principal.id,
+                 body.model_dump(exclude_unset=True), str(weighin_id))
+
+
+@router.delete("/{challenge_id}/weighins/{weighin_id}", status_code=204)
+def delete_weighin(challenge_id: UUID, weighin_id: UUID,
+                   principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    _call(weight.delete_weighin, str(challenge_id), str(weighin_id), principal.id)
+
+
+@router.put("/{challenge_id}/weight-consent")
+def set_weight_consent(challenge_id: UUID, body: m.WeightConsent,
+                       principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(weight.set_consent, str(challenge_id), principal.id, body.model_dump())
+
+
+@router.post("/{challenge_id}/weighins/{weighin_id}/photos", status_code=201)
+async def upload_weighin_photo(challenge_id: UUID, weighin_id: UUID, file: UploadFile = File(...),
+                               principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    try:
+        return {"success": True, "data": await weight_media.upload(str(challenge_id), str(weighin_id), principal.id, file)}
+    except service.ConfigurationError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except service.NotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except service.Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.patch("/{challenge_id}/weighins/{weighin_id}/photos/{photo_id}")
+def share_weighin_photo(challenge_id: UUID, weighin_id: UUID, photo_id: UUID, body: m.WeightPhotoSharing,
+                        principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(weight_media.set_sharing, str(challenge_id), str(weighin_id), str(photo_id),
+                 principal.id, body.share_photo)
+
+
+@router.delete("/{challenge_id}/weighins/{weighin_id}/photos/{photo_id}", status_code=204)
+def delete_weighin_photo(challenge_id: UUID, weighin_id: UUID, photo_id: UUID,
+                         principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    _call(weight_media.delete, str(challenge_id), str(weighin_id), str(photo_id), principal.id)
+
+
+def _send_weighin_photo(challenge_id, weighin_id, photo_id, principal, variant):
+    try:
+        path, mime = weight_media.file_for(str(challenge_id), str(weighin_id), str(photo_id),
+                                           principal.id, principal.role == "admin", variant)
+    except service.ConfigurationError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except service.NotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return FileResponse(path, media_type=mime, headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/{challenge_id}/weighins/{weighin_id}/photos/{photo_id}/thumbnail", response_class=FileResponse)
+def weighin_thumbnail(challenge_id: UUID, weighin_id: UUID, photo_id: UUID,
+                      principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _send_weighin_photo(challenge_id, weighin_id, photo_id, principal, "thumbnail")
+
+
+@router.get("/{challenge_id}/weighins/{weighin_id}/photos/{photo_id}/original", response_class=FileResponse)
+def weighin_original(challenge_id: UUID, weighin_id: UUID, photo_id: UUID,
+                     principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _send_weighin_photo(challenge_id, weighin_id, photo_id, principal, "original")
