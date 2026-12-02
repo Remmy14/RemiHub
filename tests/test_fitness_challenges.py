@@ -8,7 +8,7 @@ import threading
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -401,6 +401,70 @@ class ChallengeTests(unittest.TestCase):
         with Image.open(io.BytesIO(original)) as large, Image.open(io.BytesIO(thumbnail)) as small:
             self.assertLessEqual(max(large.size), 2560)
             self.assertLessEqual(max(small.size), 480)
+
+    def test_activity_heif_is_normalized_and_not_accepted_for_weighins(self):
+        # Encoding through the pinned decoder produces a genuine HEIF fixture
+        # without storing a binary asset in the source tree.
+        from pillow_heif import register_heif_opener
+        register_heif_opener()
+        source = Image.new("RGB", (16, 10), "red")
+        exif = Image.Exif()
+        exif[274] = 6
+        fixture = io.BytesIO()
+        source.save(fixture, format="HEIF", exif=exif.tobytes())
+        raw = fixture.getvalue()
+        self.assertTrue(media._heif_brand(raw))
+
+        for claimed in ("image/heic", "image/heif", ""):
+            with self.subTest(claimed=claimed):
+                mime, original, thumbnail = media._normalized(raw, claimed, 15 * 1024 * 1024, allow_heif=True)
+                self.assertEqual(mime, "image/jpeg")
+                with Image.open(io.BytesIO(original)) as large, Image.open(io.BytesIO(thumbnail)) as small:
+                    self.assertEqual(large.format, "JPEG")
+                    self.assertEqual(large.size, (10, 16))
+                    self.assertEqual(small.format, "JPEG")
+                    self.assertLessEqual(max(small.size), 480)
+
+        for claimed in ("image/jpeg", "image/png"):
+            with self.subTest(claimed=claimed), self.assertRaises(ValueError):
+                media._normalized(raw, claimed, 15 * 1024 * 1024, allow_heif=True)
+        with self.assertRaises(ValueError):
+            media._normalized(raw, "image/heic", 15 * 1024 * 1024)
+        with self.assertRaises(ValueError):
+            media._normalized(raw, "image/heic", len(raw) - 1, allow_heif=True)
+        with self.assertRaises(ValueError):
+            media._normalized(raw[:24], "image/heic", 15 * 1024 * 1024, allow_heif=True)
+
+        for frames, width, height in ((2, 16, 10), (1, 40_000_001, 1)):
+            with self.subTest(frames=frames, width=width):
+                probe = MagicMock()
+                probe.__enter__.return_value.format = "HEIF"
+                probe.__enter__.return_value.n_frames = frames
+                probe.__enter__.return_value.width = width
+                probe.__enter__.return_value.height = height
+                with patch.object(media.Image, "open", return_value=probe), self.assertRaisesRegex(
+                        ValueError, "Animated or oversized-dimension"):
+                    media._normalized(raw, "image/heic", 15 * 1024 * 1024, allow_heif=True)
+
+    def test_heif_brand_probe_rejects_malformed_and_unrelated_content(self):
+        valid_header = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic"
+        self.assertTrue(media._heif_brand(valid_header))
+        for raw in (b"heic", b"\x00\x00\x00\x18ftypavif\x00\x00\x00\x00mif1avif",
+                    b"\x00\x00\x10\x00ftypheic\x00\x00\x00\x00mif1heic"):
+            with self.subTest(raw=raw):
+                self.assertFalse(media._heif_brand(raw))
+        jpeg = io.BytesIO()
+        Image.new("RGB", (2, 2), "red").save(jpeg, format="JPEG")
+        with self.assertRaises(ValueError):
+            media._normalized(jpeg.getvalue(), "image/heic", 15 * 1024 * 1024, allow_heif=True)
+
+    def test_activity_picker_only_advertises_heif(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1] / "frontend-web" / "src"
+        activity = (root / "FitnessChallengesScreen.tsx").read_text(encoding="utf-8")
+        weighin = (root / "WeightChallengePanel.tsx").read_text(encoding="utf-8")
+        self.assertIn('accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"', activity)
+        self.assertIn('accept="image/jpeg,image/png,image/webp"', weighin)
 
     def test_progress_uses_inclusive_deadline_and_remaining_distance(self):
         challenge = {"id": UUID(CHALLENGE), "challenge_type": "cumulative_distance", "start_date": date(2026, 12, 1),

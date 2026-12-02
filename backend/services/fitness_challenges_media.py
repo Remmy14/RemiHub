@@ -16,6 +16,19 @@ from backend.services import fitness_challenges_service as db
 from backend.database.database import get_db_conn, put_db_conn
 
 logger = logging.getLogger("remihub.fitness_challenges.media")
+HEIF_TYPES = {"image/heic", "image/heif"}
+HEIF_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis"}
+
+
+def _heif_brand(raw):
+    """Require an HEVC HEIF brand, not just a generic ISO media container."""
+    if len(raw) < 20 or raw[4:8] != b"ftyp":
+        return False
+    box_size = int.from_bytes(raw[:4], "big")
+    if box_size < 20 or box_size > min(len(raw), 4096) or box_size % 4:
+        return False
+    brands = {raw[8:12]} | {raw[pos:pos + 4] for pos in range(16, box_size, 4)}
+    return bool(brands & HEIF_BRANDS)
 
 
 def max_bytes():
@@ -56,16 +69,28 @@ def paths(root, key, mime):
     return root / "originals" / (str(key) + extension), root / "thumbnails" / (str(key) + ".jpg")
 
 
-def _normalized(raw, claimed_type, limit):
+def _normalized(raw, claimed_type, limit, *, allow_heif=False):
     if not raw or len(raw) > limit:
         raise ValueError("Photo is empty or exceeds configured byte limit")
+    heif = allow_heif and _heif_brand(raw)
+    if heif:
+        if claimed_type not in HEIF_TYPES | {"", "application/octet-stream"}:
+            raise ValueError("Photo format and declared content type do not match")
+        try:
+            from pillow_heif import register_heif_opener
+        except ImportError as exc:
+            raise db.ConfigurationError("HEIF decoder is unavailable") from exc
+        register_heif_opener()
     try:
         # Probe and verify the uploaded bytes before decoding. The pixel and
         # frame limits match Adventures, but the output limit is checked only
         # after the large image has been resized and compressed.
         with Image.open(io.BytesIO(raw)) as probe:
             fmt = probe.format
-            if fmt not in image_conventions.FORMATS or claimed_type != image_conventions.FORMATS[fmt][0]:
+            if heif:
+                if fmt != "HEIF":
+                    raise ValueError("Invalid HEIF image content")
+            elif fmt not in image_conventions.FORMATS or claimed_type != image_conventions.FORMATS[fmt][0]:
                 raise ValueError("Photo format and declared content type must match JPEG, PNG, or WebP")
             if getattr(probe, "n_frames", 1) != 1 or probe.width * probe.height > image_conventions.MAX_PIXELS:
                 raise ValueError("Animated or oversized-dimension images are unsupported")
@@ -73,20 +98,21 @@ def _normalized(raw, claimed_type, limit):
         with Image.open(io.BytesIO(raw)) as decoded:
             image = ImageOps.exif_transpose(decoded)
             image.load()
-            image = image.convert("RGB" if fmt == "JPEG" else "RGBA" if "A" in image.getbands() else "RGB")
+            image = image.convert("RGB" if fmt in ("JPEG", "HEIF") else "RGBA" if "A" in image.getbands() else "RGB")
             image.thumbnail((2560, 2560), Image.Resampling.LANCZOS)
             original = io.BytesIO()
-            if fmt == "PNG":
+            output_format = "JPEG" if heif else fmt
+            if output_format == "PNG":
                 image.save(original, format=fmt, optimize=True)
             else:
-                image.save(original, format=fmt, quality=85, optimize=True)
+                image.save(original, format=output_format, quality=85, optimize=True)
             original_bytes = original.getvalue()
             if len(original_bytes) > limit:
                 raise ValueError("Normalized photo exceeds configured byte limit")
             image.thumbnail((480, 480), Image.Resampling.LANCZOS)
             thumb = io.BytesIO()
             image.convert("RGB").save(thumb, format="JPEG", quality=78, optimize=True)
-            return image_conventions.FORMATS[fmt][0], original_bytes, thumb.getvalue()
+            return image_conventions.FORMATS[output_format][0], original_bytes, thumb.getvalue()
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
         raise ValueError("Invalid or unsafe image content") from exc
 
@@ -102,7 +128,7 @@ async def upload(challenge_id, entry_id, user_id, file: UploadFile):
         db.assert_entry(cur, challenge_id, entry_id, user_id, owner=True)
     root, limit = storage_root(), max_bytes()
     raw = await file.read(limit + 1)
-    mime, original, thumbnail = _normalized(raw, file.content_type or "", limit)
+    mime, original, thumbnail = _normalized(raw, file.content_type or "", limit, allow_heif=True)
     filename = (file.filename or "photo").replace("\\", "/").split("/")[-1]
     filename = "".join(ch for ch in filename if ch.isprintable() and ch not in "\r\n\x00")[:255] or "photo"
     key = uuid4()

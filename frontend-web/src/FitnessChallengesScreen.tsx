@@ -282,7 +282,7 @@ export default function FitnessChallengesScreen() {
             </div>
             {detail.challenge_type === "weekly_workouts" && <label className="block">Workout details (optional)<textarea className={inputClass} value={workoutDetails} onChange={(e) => setWorkoutDetails(e.target.value)} maxLength={4000} /></label>}
             <label className="block">Notes (optional)<textarea className={inputClass} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={4000} /></label>
-            <label className="block">Photos (optional)<input className="block w-full" type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(e) => setFiles(Array.from(e.target.files || []))} /></label>
+            <label className="block">Photos (optional)<input className="block w-full" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple onChange={(e) => setFiles(Array.from(e.target.files || []))} /></label>
             {editingEntry && <div className="flex flex-wrap gap-2">{feed.find((entry) => entry.id === editingEntry)?.photos.map((photo) => <button key={photo.id} type="button" className="text-sm text-red-700" onClick={() => removePhoto(editingEntry, photo.id)}>Remove photo</button>)}</div>}
             <div className="flex gap-3"><button className={buttonClass} disabled={busy}>Save {detail.challenge_type === "weekly_workouts" ? "workout" : "activity"}</button>{editingEntry && <button type="button" onClick={() => editActivity()}>Cancel edit</button>}</div>
           </form>}
