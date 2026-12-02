@@ -63,28 +63,56 @@ class UserAccessServiceTests(unittest.TestCase):
         self.conn.commit.assert_not_called()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-class OwnedConnectionCleanupTests(unittest.TestCase):
-    def test_commit_and_rollback_errors_release_once(self):
+class ConnectionFailureTests(unittest.TestCase):
+    def test_injected_connection_rolls_back_on_commit_failure(self):
         from backend.services import user_access_service as service
+        row = ("user-id", "uid", "m@example.com", "Member", "member", True, [], None)
+        for operation in ("list", "create", "update"):
+            with self.subTest(operation=operation):
+                conn = MagicMock()
+                cursor = conn.cursor.return_value.__enter__.return_value
+                cursor.fetchall.return_value = []
+                cursor.fetchone.side_effect = [("member",), row] if operation == "update" else [row]
+                failure = RuntimeError("commit failed")
+                conn.commit.side_effect = failure
+                with self.assertRaises(RuntimeError) as caught:
+                    if operation == "list":
+                        service.list_users(conn=conn)
+                    elif operation == "create":
+                        service.create_member("uid", "m@example.com", conn=conn)
+                    else:
+                        service.update_member_access("user-id", conn=conn)
+                self.assertIs(caught.exception, failure)
+                conn.rollback.assert_called_once_with()
+
+    def test_owned_connection_released_once_and_primary_error_preserved(self):
         import sys
         import types
         from unittest.mock import patch
+        from backend.services import user_access_service as service
 
-        for operation in ('commit', 'rollback'):
-            with self.subTest(operation=operation):
+        for failure_point in ("commit", "query"):
+            with self.subTest(failure_point=failure_point):
                 conn = MagicMock()
-                cur = conn.cursor.return_value.__enter__.return_value
-                cur.fetchall.return_value = []
-                if operation == 'rollback':
-                    cur.execute.side_effect = ValueError('query')
-                getattr(conn, operation).side_effect = RuntimeError(operation)
-                db = types.ModuleType('backend.database.database')
+                cursor = conn.cursor.return_value.__enter__.return_value
+                cursor.fetchall.return_value = []
+                failure = ValueError(failure_point)
+                if failure_point == "query":
+                    cursor.execute.side_effect = failure
+                else:
+                    conn.commit.side_effect = failure
+                conn.rollback.side_effect = RuntimeError("rollback failed")
+                db = types.ModuleType("backend.database.database")
                 db.get_db_conn = MagicMock(return_value=conn)
                 db.put_db_conn = MagicMock()
-                with patch.dict(sys.modules, {'backend.database.database': db}):
-                    with self.assertRaisesRegex(RuntimeError, operation):
+                with patch.dict(sys.modules, {"backend.database.database": db}), \
+                     self.assertLogs(service.logger, level="ERROR"):
+                    with self.assertRaises(ValueError) as caught:
                         service.list_users()
+                self.assertIs(caught.exception, failure)
+                conn.rollback.assert_called_once_with()
                 db.put_db_conn.assert_called_once_with(conn)
+
+
+if __name__ == "__main__":
+    unittest.main()

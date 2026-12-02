@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+
+logger = logging.getLogger(__name__)
 
 class UserNotFoundError(LookupError):
     pass
@@ -18,11 +22,11 @@ def _connection(conn=None):
     return get_db_conn(), True
 
 
-def _finish_connection(conn, owns_connection: bool, failed: bool = False):
-    if failed:
+def _rollback_after_error(conn):
+    try:
         conn.rollback()
-    else:
-        conn.commit()
+    except Exception:
+        logger.exception("Failed to roll back user access transaction")
 
 
 def _release_connection(conn, owns_connection):
@@ -64,12 +68,11 @@ def list_users(conn=None) -> list[dict[str, Any]]:
             )
             rows = cur.fetchall()
         result = [_user_dict(row) for row in rows]
-    except Exception:
-        _finish_connection(connection, owns_connection, failed=True)
-        raise
-    else:
-        _finish_connection(connection, owns_connection)
+        connection.commit()
         return result
+    except Exception:
+        _rollback_after_error(connection)
+        raise
     finally:
         _release_connection(connection, owns_connection)
 
@@ -90,14 +93,13 @@ def create_member(firebase_uid: str, email: str, display_name: str | None = None
             )
             row = cur.fetchone()
         result = _user_dict(row)
+        connection.commit()
+        return result
     except Exception as exc:
-        _finish_connection(connection, owns_connection, failed=True)
+        _rollback_after_error(connection)
         if getattr(exc, "pgcode", None) == "23505":
             raise UserConflictError("Firebase identity or email is already enrolled") from exc
         raise
-    else:
-        _finish_connection(connection, owns_connection)
-        return result
     finally:
         _release_connection(connection, owns_connection)
 
@@ -156,11 +158,10 @@ def update_member_access(
                 (user_id,),
             )
             result = _user_dict(cur.fetchone())
-    except Exception:
-        _finish_connection(connection, owns_connection, failed=True)
-        raise
-    else:
-        _finish_connection(connection, owns_connection)
+        connection.commit()
         return result
+    except Exception:
+        _rollback_after_error(connection)
+        raise
     finally:
         _release_connection(connection, owns_connection)
