@@ -2,18 +2,27 @@ import { apiRequest, authenticatedImageBlob } from "./authenticatedApi";
 
 export type Participant = {
   user_id: string; display_name: string | null; email: string;
-  total_distance_miles: number; percent_complete: number; remaining_miles: number;
-  average_daily_miles_needed: number | null;
+  total_distance_miles?: number; percent_complete?: number; remaining_miles?: number;
+  average_daily_miles_needed?: number | null;
+  current_week?: WeeklyResult | null; weekly_results?: WeeklyResult[];
+  successful_weeks?: number; completed_weeks?: number; success_percentage?: number;
+  current_success_streak?: number; longest_success_streak?: number; total_workouts?: number;
+};
+export type WeeklyResult = {
+  week_start: string; week_end: string; eligible_start: string; eligible_end: string;
+  required_workouts: number; workout_count: number; percent_complete: number; successful: boolean;
 };
 export type Challenge = {
-  id: string; name: string; description: string | null; challenge_type: "cumulative_distance";
-  activity: string; start_date: string; deadline: string; target_distance_miles: number;
-  status: "active" | "upcoming" | "completed"; participants?: Participant[];
+  id: string; name: string; description: string | null; challenge_type: "cumulative_distance" | "weekly_workouts";
+  activity: string | null; activity_description: string | null;
+  start_date: string; deadline: string; target_distance_miles: number | null;
+  required_workouts_per_week: number | null;
+  status: "active" | "upcoming" | "completed"; today: string; participants?: Participant[];
 };
 export type Photo = { id: string; thumbnail_url: string; original_url: string };
 export type Entry = {
   id: string; user_id: string; display_name: string | null; email: string;
-  activity_date: string; distance_miles: number; duration_seconds: number | null;
+  activity_date: string; distance_miles: number | null; workout_details: string | null; duration_seconds: number | null;
   notes: string | null; photos: Photo[];
 };
 type Envelope<T> = { success: true; data: T };

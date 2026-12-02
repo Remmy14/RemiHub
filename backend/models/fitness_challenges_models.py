@@ -13,17 +13,24 @@ class Request(BaseModel):
 class ChallengeCreate(Request):
     name: str = Field(min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=4000)
-    challenge_type: Literal["cumulative_distance"]
-    activity: str = Field(min_length=1, max_length=100)
+    challenge_type: Literal["cumulative_distance", "weekly_workouts"]
+    activity: str | None = Field(default=None, min_length=1, max_length=100)
+    activity_description: str | None = Field(default=None, max_length=4000)
     start_date: date
     deadline: date
-    target_distance_miles: Decimal = Field(gt=0, le=100000, decimal_places=2)
+    target_distance_miles: Decimal | None = Field(default=None, gt=0, le=100000, decimal_places=2)
+    required_workouts_per_week: int | None = Field(default=None, ge=1, le=1000)
     participant_ids: list[UUID] = Field(min_length=1)
 
     @model_validator(mode="after")
     def dates_valid(self):
         if self.deadline < self.start_date:
             raise ValueError("Deadline must be on or after start date")
+        if self.challenge_type == "cumulative_distance":
+            if self.activity is None or self.target_distance_miles is None or self.required_workouts_per_week is not None or self.activity_description is not None:
+                raise ValueError("Distance challenges require activity and target distance only")
+        elif self.target_distance_miles is not None or self.required_workouts_per_week is None or self.activity is not None:
+            raise ValueError("Weekly workouts require a weekly goal and optional activity description")
         return self
 
 
@@ -31,9 +38,11 @@ class ChallengeUpdate(Request):
     name: str | None = Field(default=None, min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=4000)
     activity: str | None = Field(default=None, min_length=1, max_length=100)
+    activity_description: str | None = Field(default=None, max_length=4000)
     start_date: date | None = None
     deadline: date | None = None
     target_distance_miles: Decimal | None = Field(default=None, gt=0, le=100000, decimal_places=2)
+    required_workouts_per_week: int | None = Field(default=None, ge=1, le=1000)
 
 
 class ParticipantsReplace(Request):
@@ -42,7 +51,8 @@ class ParticipantsReplace(Request):
 
 class EntryCreate(Request):
     activity_date: date
-    distance_miles: Decimal = Field(gt=0, le=100000, decimal_places=2)
+    distance_miles: Decimal | None = Field(default=None, gt=0, le=100000, decimal_places=2)
+    workout_details: str | None = Field(default=None, max_length=4000)
     duration_seconds: int | None = Field(default=None, gt=0, le=864000)
     notes: str | None = Field(default=None, max_length=4000)
 
@@ -50,5 +60,6 @@ class EntryCreate(Request):
 class EntryUpdate(Request):
     activity_date: date | None = None
     distance_miles: Decimal | None = Field(default=None, gt=0, le=100000, decimal_places=2)
+    workout_details: str | None = Field(default=None, max_length=4000)
     duration_seconds: int | None = Field(default=None, gt=0, le=864000)
     notes: str | None = Field(default=None, max_length=4000)
