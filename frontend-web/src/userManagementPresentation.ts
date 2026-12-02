@@ -9,6 +9,7 @@ export const privateModules = [
   { key: "weather", label: "Weather" },
   { key: "rh_storage", label: "RH-Storage" },
   { key: "fitness", label: "Fitness" },
+  { key: "fitness_challenges", label: "Fitness Challenges" },
   { key: "finance", label: "Finance" },
   { key: "kids_investing", label: "Kids Investing" },
   { key: "mead", label: "Mead" },

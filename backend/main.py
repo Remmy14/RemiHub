@@ -15,7 +15,7 @@ from starlette.staticfiles import StaticFiles
 
 # Local Imports
 from backend.services.race import race_service
-from backend.services import adventures_media
+from backend.services import adventures_media, fitness_challenges_media
 from backend.config import resolve_environment_file_path
 from backend.core.auth import (
     AuthMode,
@@ -32,6 +32,7 @@ from backend.routers import (
         autographs,
         fieldwatch,
         fitness,
+        fitness_challenges,
         finance,
         health,
         notifications,
@@ -91,8 +92,10 @@ async def lifespan(app: FastAPI):
 
     # Start background tasks
     adventures_cleanup_task = None
+    challenges_cleanup_task = None
     if not TEST_MODE:
         adventures_cleanup_task = asyncio.create_task(adventures_media.cleanup_loop())
+        challenges_cleanup_task = asyncio.create_task(fitness_challenges_media.cleanup_loop())
         # 1 - Kick off our Race Day family pool monitor
         asyncio.create_task(race_service.update_leaderboard_loop())
 
@@ -120,6 +123,12 @@ async def lifespan(app: FastAPI):
         adventures_cleanup_task.cancel()
         try:
             await adventures_cleanup_task
+        except asyncio.CancelledError:
+            pass
+    if challenges_cleanup_task is not None:
+        challenges_cleanup_task.cancel()
+        try:
+            await challenges_cleanup_task
         except asyncio.CancelledError:
             pass
 
@@ -155,6 +164,7 @@ module_protected_routers = [
     (weather.router, "weather"),
     (rh_storage.router, "rh_storage"),
     (fitness.router, "fitness"),
+    (fitness_challenges.router, "fitness_challenges"),
     (finance.router, "finance"),
     (kids_investing.router, "kids_investing"),
     (mead.router, "mead"),

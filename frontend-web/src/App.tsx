@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from "./auth/AuthProvider";
 import DraftCompanionScreen from "./DraftCompanionScreen";
 import DownloadsScreen from "./DownloadsScreen";
 import FitnessScreen from "./FitnessScreen";
+import FitnessChallengesScreen from "./FitnessChallengesScreen";
 import FinanceScreen from "./FinanceScreen";
 import HealthScreen from "./HealthScreen";
 import RaceScreen from "./RaceScreen";
@@ -63,6 +64,14 @@ const modules: ModuleEntry[] = [
     icon: "/module-icons/fitness.svg",
     status: "Authenticated",
     moduleKey: "fitness",
+  },
+  {
+    name: "Fitness Challenges",
+    description: "Shared distance goals and activity history.",
+    href: "/portal/fitness-challenges",
+    icon: "/module-icons/fitness-challenges.svg",
+    status: "Authenticated",
+    moduleKey: "fitness_challenges",
   },
   {
     name: "RH-Storage",
@@ -309,6 +318,8 @@ function PrivateApp() {
     ? modules.find((module) => module.moduleKey === "plex")
     : path.startsWith("/portal/finance")
       ? modules.find((module) => module.moduleKey === "finance")
+      : path.startsWith("/portal/fitness-challenges")
+        ? modules.find((module) => module.moduleKey === "fitness_challenges")
       : path.startsWith("/portal/fitness")
         ? modules.find((module) => module.moduleKey === "fitness")
         : path.startsWith("/storage")
@@ -380,6 +391,10 @@ function PrivateApp() {
         <HealthScreen />
       </PortalLayout>
     );
+  }
+
+  if (path.startsWith("/portal/fitness-challenges")) {
+    return <PortalLayout><FitnessChallengesScreen /></PortalLayout>;
   }
 
   if (path.startsWith("/portal/fitness")) {

@@ -52,7 +52,7 @@ export async function apiRequest<T>(
     headers.set("Authorization", `Bearer ${idToken}`);
   }
 
-  if (options.body && !headers.has("Content-Type")) {
+  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -91,4 +91,18 @@ export async function apiRequest<T>(
   }
 
   return data as T;
+}
+
+export async function authenticatedImageBlob(path: string): Promise<Blob> {
+  const idToken = await getFirebaseIdToken();
+  const response = await fetch(path, {
+    headers: { Authorization: `Bearer ${idToken}` },
+    cache: "no-store",
+  });
+  if (response.status === 401) {
+    markAuthenticationExpired("Your RemiHub session expired. Sign in again.");
+    throw new ApiAuthenticationError("Your RemiHub session expired. Sign in again.");
+  }
+  if (!response.ok) throw new ApiHttpError("Unable to load challenge photo.", response.status);
+  return response.blob();
 }
