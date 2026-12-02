@@ -9,7 +9,7 @@ from google.oauth2 import service_account
 
 # Local Imports
 from backend.core.firebase_auth import get_service_account_path
-from backend.database.database import get_db_conn, put_db_conn
+from backend.database.database import PoolAcquisitionTimeout, get_db_conn, put_db_conn
 
 
 # --- Logging Setup ---
@@ -229,7 +229,11 @@ def run_notification_worker():
     logger.info("Notification worker started")
 
     while True:
-        conn = get_db_conn()
+        try:
+            conn = get_db_conn()
+        except PoolAcquisitionTimeout:
+            time.sleep(10)
+            continue
         try:
             rows = get_unsent_notifications(conn)
 

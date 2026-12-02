@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 # Local Imports
 from backend.core.runtime_paths import ensure_log_directory
-from backend.database.database import get_db_conn, put_db_conn
+from backend.database.database import PoolAcquisitionTimeout, get_db_conn, put_db_conn
 
 LOG_DIR = ensure_log_directory()
 LOG_FILE = LOG_DIR / "speed_test.log"
@@ -114,7 +114,10 @@ def main_loop(interval_seconds=900):
         result = run_speedtest()
 
         if result:
-            insert_speed_test_result(result)
+            try:
+                insert_speed_test_result(result)
+            except PoolAcquisitionTimeout:
+                pass  # The pool logs the timeout; the next scheduled cycle can recover.
         else:
             logger.warning("No result recorded")
 

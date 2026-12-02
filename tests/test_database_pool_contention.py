@@ -71,6 +71,8 @@ class PoolContentionTests(unittest.TestCase):
         self.assertGreaterEqual(time.monotonic() - started, 0.12)
         self.assertEqual(self.db.db_pool.getconn.call_count, 2)
         self.assertEqual(len(logs.output), 1)
+        self.assertIn("maxconn=20", logs.output[0])
+        self.assertRegex(logs.output[0], r"elapsed=0\.\d{3} seconds")
 
     def test_other_errors_propagate(self):
         for error in (PoolError('connection pool is closed'), OSError('network')):

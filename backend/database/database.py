@@ -39,7 +39,8 @@ db_pool = pool.ThreadedConnectionPool(
 
 
 def get_db_conn():
-    deadline = time.monotonic() + acquisition_timeout
+    started = time.monotonic()
+    deadline = started + acquisition_timeout
     with _pool_condition:
         while True:
             try:
@@ -47,10 +48,12 @@ def get_db_conn():
             except pool.PoolError as exc:
                 if str(exc) != "connection pool exhausted":
                     raise
-                remaining = deadline - time.monotonic()
+                now = time.monotonic()
+                remaining = deadline - now
                 if remaining <= 0:
                     message = f"Timed out acquiring a database connection after {acquisition_timeout:g} seconds"
-                    logger.error(message)
+                    logger.error("%s (maxconn=%d, elapsed=%.3f seconds)",
+                                 message, maxconn, now - started)
                     raise PoolAcquisitionTimeout(message) from exc
                 _pool_condition.wait(remaining)
 
