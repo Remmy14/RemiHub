@@ -33,8 +33,29 @@ Read the nearest more-specific `AGENTS.md` if a subdirectory adds one.
 - `/agent/*` is always administrator-only through `require_admin_principal`.
 - `/race/*` is the only intentionally public API surface so family Race Day clients can operate without individual Firebase accounts.
 - Every other application router must be registered through the protected router list in `backend/main.py` and uses `get_current_principal`.
-- Production normally runs `REMIHUB_AUTH_MODE=required`; `transition` is permitted only during an explicitly staged client cutover.
+- Authentication defaults to `REMIHUB_AUTH_MODE=required`; `transition` is permitted only during an explicitly staged client cutover.
 - Do not restore the legacy static Android API key as an authentication mechanism.
+
+## Private module authorization
+
+- `require_module_access("module_key")` is the reusable backend dependency for
+  private module routers. Register each private router in
+  `module_protected_routers` in `backend/main.py` with its stable module key.
+  Only cross-cutting authenticated APIs belong in
+  `authenticated_shared_routers`. Keep public Race routes out of both lists,
+  and keep Agent and infrastructure administration on their administrator-only
+  dependencies.
+- Ordinary members are denied by default when a router's module is missing a
+  grant. Administrators receive every module implicitly. Do not make a module
+  public by omitting a grant check; public APIs require an explicit route-policy
+  decision.
+- `/auth/me` returns effective `modules` (`["*"]` for administrators). Add a
+  portal navigation entry with the same `moduleKey`; navigation visibility is
+  presentation only, so keep backend enforcement in place.
+- The administrator-only `/auth/users` APIs enroll existing Firebase identities
+  by Firebase UID and email, list enrolled users, and update a member's active
+  state and complete module grant set. Empty `modules` revokes all grants. Do
+  not add public self-registration or elevate accounts through this API.
 
 ## Validation
 

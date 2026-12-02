@@ -36,10 +36,11 @@ class AuthenticatedPrincipal:
     email: str
     display_name: str | None
     role: str
+    modules: tuple[str, ...] = ()
 
 
 def get_auth_mode() -> AuthMode:
-    configured = os.environ.get("REMIHUB_AUTH_MODE", AuthMode.TRANSITION.value)
+    configured = os.environ.get("REMIHUB_AUTH_MODE", AuthMode.REQUIRED.value)
     try:
         return AuthMode(configured.strip().lower())
     except ValueError as exc:
@@ -100,13 +101,43 @@ def _principal_from_credentials(
             detail="Authentication service unavailable",
         ) from exc
 
+    try:
+        module_grants = (
+            ("*",)
+            if user["role"] == "admin"
+            else tuple(sorted(_user_module_grants(user["id"])))
+        )
+    except Exception as exc:
+        logger.exception("Failed to resolve RemiHub module grants")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authorization service unavailable",
+        ) from exc
+
     return AuthenticatedPrincipal(
         id=str(user["id"]),
         firebase_uid=user["firebase_uid"],
         email=user["email"],
         display_name=user["display_name"],
         role=user["role"],
+        modules=module_grants,
     )
+
+
+def _user_module_grants(user_id: str) -> set[str]:
+    from backend.database.database import get_db_conn, put_db_conn
+
+    conn = get_db_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT module_key FROM public.remihub_user_modules WHERE user_id = %s;",
+                (user_id,),
+            )
+            modules = {row[0] for row in cur.fetchall()}
+        return modules
+    finally:
+        put_db_conn(conn)
 
 
 def get_current_principal(
@@ -143,6 +174,29 @@ def require_admin_principal(
         )
 
     return principal
+
+
+def require_module_access(module_key: str):
+    """Create a router dependency that requires an explicit member grant."""
+    key = module_key.strip().lower()
+    if not key:
+        raise ValueError("module_key must not be blank")
+
+    def dependency(
+        principal: AuthenticatedPrincipal | None = Depends(get_current_principal),
+    ) -> AuthenticatedPrincipal | None:
+        # Preserve transition-mode compatibility only while the deployment is
+        # deliberately staged. Production runs in required mode.
+        if principal is None or principal.role == "admin":
+            return principal
+        if key not in principal.modules:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Access to module '{key}' is not authorized",
+            )
+        return principal
+
+    return dependency
 
 
 # Kept as a compatibility alias for any existing router imports.

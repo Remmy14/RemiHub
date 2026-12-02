@@ -13,6 +13,7 @@ from backend.core.auth import (
     get_current_principal,
     require_admin_principal,
     require_current_principal,
+    require_module_access,
 )
 from backend.core.firebase_auth import (
     FirebaseConfigurationError,
@@ -42,9 +43,9 @@ def user_record() -> dict:
 
 
 class AuthModeTests(unittest.TestCase):
-    def test_default_mode_is_transition(self):
+    def test_default_mode_is_required(self):
         with patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(get_auth_mode(), AuthMode.TRANSITION)
+            self.assertEqual(get_auth_mode(), AuthMode.REQUIRED)
 
     def test_mode_is_case_insensitive(self):
         with patch.dict(os.environ, {"REMIHUB_AUTH_MODE": " REQUIRED "}, clear=True):
@@ -129,6 +130,7 @@ class AuthenticationDependencyTests(unittest.TestCase):
             "Administrator access required",
         )
 
+    @patch("backend.core.auth._user_module_grants", return_value={"fitness"})
     @patch("backend.core.auth.resolve_authenticated_user", return_value=user_record())
     @patch(
         "backend.core.auth.verify_firebase_id_token",
@@ -138,13 +140,14 @@ class AuthenticationDependencyTests(unittest.TestCase):
             "email_verified": True,
         },
     )
-    def test_valid_token_returns_principal(self, _verify_token, _resolve_user):
+    def test_valid_token_returns_principal(self, _verify_token, _resolve_user, _module_grants):
         with patch.dict(os.environ, {"REMIHUB_AUTH_MODE": "transition"}, clear=True):
             principal = get_current_principal(bearer())
 
         self.assertIsNotNone(principal)
         self.assertEqual(principal.email, "alex@example.com")
         self.assertEqual(principal.role, "admin")
+        self.assertEqual(principal.modules, ("*",))
 
     @patch("backend.core.auth.verify_firebase_id_token", side_effect=ValueError("bad"))
     def test_invalid_token_is_unauthorized(self, _verify_token):
@@ -273,6 +276,7 @@ class AuthenticatedUserResolutionTests(unittest.TestCase):
         self.conn.commit.assert_called_once_with()
         self.conn.rollback.assert_not_called()
 
+
     def test_unenrolled_identity_outside_allowlist_is_rejected(self):
         self.cursor.fetchone.return_value = None
 
@@ -303,6 +307,28 @@ class AuthenticatedUserResolutionTests(unittest.TestCase):
         self.conn.rollback.assert_called_once_with()
         self.conn.commit.assert_not_called()
 
+
+class ModuleAuthorizationTests(unittest.TestCase):
+    def test_admin_has_implicit_access_to_every_private_module(self):
+        admin = AuthenticatedPrincipal("admin", "firebase-admin", "a@b.com", "Admin", "admin")
+        self.assertIs(require_module_access("challenges")(admin), admin)
+
+    def test_member_can_access_only_granted_module(self):
+        member = AuthenticatedPrincipal(
+            "member", "firebase-member", "m@b.com", "Member", "member", ("fitness",)
+        )
+        self.assertIs(require_module_access("fitness")(member), member)
+        with self.assertRaises(HTTPException) as caught:
+            require_module_access("challenges")(member)
+        self.assertEqual(caught.exception.status_code, 403)
+
+    def test_revoked_member_has_no_implicit_module_access(self):
+        revoked = AuthenticatedPrincipal(
+            "member", "firebase-member", "m@b.com", "Member", "member", ()
+        )
+        with self.assertRaises(HTTPException) as caught:
+            require_module_access("fitness")(revoked)
+        self.assertEqual(caught.exception.status_code, 403)
 
 if __name__ == "__main__":
     unittest.main()

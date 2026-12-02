@@ -34,7 +34,7 @@ production path used in this rollout is
 REMIHUB_CONFIG_FILE=/opt/remihub-agent/config/application.ini
 REMIHUB_DATABASE_CONFIG=/opt/remihub-agent/config/prod-app.ini
 REMIHUB_ENV_FILE=/opt/remihub-agent/config/remihub.env
-REMIHUB_AUTH_MODE=transition
+REMIHUB_AUTH_MODE=required
 REMIHUB_ADMIN_EMAILS=your-google-account@example.com
 FIREBASE_SERVICE_ACCOUNT_FILE=/opt/remihub-agent/config/firebase-service-account.json
 FIREBASE_CHECK_REVOKED=true
@@ -142,3 +142,33 @@ Before switching production to `required`:
 5. Verify unauthenticated non-Race API requests return `401`, `/race/*` remains usable without credentials, and `/agent/*` still requires an administrator.
 
 The legacy static API key is not a fallback after this cutover.
+
+## Module authorization
+
+Migration `0032_module_authorization` adds `public.remihub_user_modules`, a
+per-user set of module grants. Existing administrators retain access to every
+module without grant rows. Members receive no module access until an
+administrator grants it. Inactive users are rejected during Firebase identity
+resolution before module checks run.
+
+Backend routers use `require_module_access("module_key")`, registered in
+`module_protected_routers` in `backend/main.py`. The current private router keys are `pool`, `plex`,
+`fieldwatch`, `auto_logins`, `speedtest`, `autographs`, `weather`,
+`rh_storage`, `fitness`, `finance`, `kids_investing`, `mead`, `weightlifting`,
+`spotify`, `vehicles`, `blue_jackets`, and `adventures`. `/app-update` and
+`/notifications` require authentication but remain cross-cutting APIs for
+authenticated clients. Race remains public where explicitly classified;
+Agent and Health administration remain administrator-only.
+
+`GET /auth/me` includes effective `modules`: administrators receive `["*"]`
+and members receive their sorted grant keys. The admin-only `/auth/users` API
+supports listing enrolled identities, enrolling an existing Firebase UID as a
+member with no initial grants, and patching `is_active` and/or the complete
+`modules` set. Pass an empty array to revoke all module grants. This foundation
+does not create Firebase accounts or allow self-registration.
+
+Future private modules should choose a stable lowercase key, register the
+router in `module_protected_routers` in `backend/main.py` with `require_module_access(key)`, add a portal entry
+using the same `moduleKey`, and document any module-specific administrator
+operations. Backend checks remain mandatory even when portal navigation hides
+the module.

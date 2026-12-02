@@ -17,7 +17,12 @@ from starlette.staticfiles import StaticFiles
 from backend.services.race import race_service
 from backend.services import adventures_media
 from backend.config import resolve_environment_file_path
-from backend.core.auth import AuthMode, get_auth_mode, get_current_principal
+from backend.core.auth import (
+    AuthMode,
+    get_auth_mode,
+    get_current_principal,
+    require_module_access,
+)
 from backend.database.database import get_db_conn, put_db_conn
 from backend.routers import (
         agent,
@@ -140,29 +145,38 @@ app.include_router(race.router)
 # Every other legacy application router participates in the authentication
 # cutover. Transition mode keeps the currently installed Android app working;
 # required mode rejects requests that do not carry a valid Firebase ID token.
-protected_routers = [
-    pool.router,
-    plex.router,
-    fieldwatch.router,
-    auto_logins.router,
-    notifications.router,
-    app_update.router,
-    speedtest.router,
-    autographs.router,
-    weather.router,
-    rh_storage.router,
-    fitness.router,
-    finance.router,
-    kids_investing.router,
-    mead.router,
-    weightlifting.router,
-    spotify.router,
-    vehicles.router,
-    blue_jackets.router,
-    adventures.router,
+module_protected_routers = [
+    (pool.router, "pool"),
+    (plex.router, "plex"),
+    (fieldwatch.router, "fieldwatch"),
+    (auto_logins.router, "auto_logins"),
+    (speedtest.router, "speedtest"),
+    (autographs.router, "autographs"),
+    (weather.router, "weather"),
+    (rh_storage.router, "rh_storage"),
+    (fitness.router, "fitness"),
+    (finance.router, "finance"),
+    (kids_investing.router, "kids_investing"),
+    (mead.router, "mead"),
+    (weightlifting.router, "weightlifting"),
+    (spotify.router, "spotify"),
+    (vehicles.router, "vehicles"),
+    (blue_jackets.router, "blue_jackets"),
+    (adventures.router, "adventures"),
 ]
 
-for router in protected_routers:
+authenticated_shared_routers = [notifications.router, app_update.router]
+
+for router, module_key in module_protected_routers:
+    app.include_router(
+        router,
+        dependencies=[
+            Depends(get_current_principal),
+            Depends(require_module_access(module_key)),
+        ],
+    )
+
+for router in authenticated_shared_routers:
     app.include_router(
         router,
         dependencies=[Depends(get_current_principal)],

@@ -39,6 +39,9 @@ Rules:
 - Stop the agent worker before downgrading migration `0004`. Its down migration
   marks claimed, running, and blocked runs as failed before removing their
   lease metadata.
+- Migration `0032_module_authorization` adds member module grants. Its down
+  migration removes those grants; apply it only as an explicit rollback after
+  confirming no module access state needs to be retained.
 
 The first `status` invocation creates the empty migration-history table if it
 does not already exist.

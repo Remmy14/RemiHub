@@ -18,6 +18,8 @@ type ModuleEntry = {
   icon: string;
   status: string;
   publicModule?: boolean;
+  moduleKey?: string;
+  adminOnly?: boolean;
 };
 
 const modules: ModuleEntry[] = [
@@ -43,6 +45,7 @@ const modules: ModuleEntry[] = [
     href: "/portal/finance",
     icon: "/module-icons/finance.svg",
     status: "Authenticated",
+    moduleKey: "finance",
   },
   {
     name: "Plex Monitor",
@@ -50,6 +53,7 @@ const modules: ModuleEntry[] = [
     href: "/portal/downloads",
     icon: "/module-icons/plex-monitor.svg",
     status: "Authenticated",
+    moduleKey: "plex",
   },
   {
     name: "Fitness",
@@ -57,6 +61,7 @@ const modules: ModuleEntry[] = [
     href: "/portal/fitness",
     icon: "/module-icons/fitness.svg",
     status: "Authenticated",
+    moduleKey: "fitness",
   },
   {
     name: "RH-Storage",
@@ -64,6 +69,7 @@ const modules: ModuleEntry[] = [
     href: "/storage",
     icon: "/module-icons/rh-storage.svg",
     status: "Authenticated",
+    moduleKey: "rh_storage",
   },
   {
     name: "Agent",
@@ -71,6 +77,7 @@ const modules: ModuleEntry[] = [
     href: "/agent",
     icon: "/module-icons/agent.svg",
     status: "Authenticated",
+    adminOnly: true,
   },
   {
     name: "Health",
@@ -78,6 +85,7 @@ const modules: ModuleEntry[] = [
     href: "/health",
     icon: "/module-icons/health.svg",
     status: "Authenticated",
+    adminOnly: true,
   },
 ];
 
@@ -163,6 +171,17 @@ function LoginScreen() {
   );
 }
 
+function canAccessModule(
+  user: ReturnType<typeof useAuth>["user"],
+  module: ModuleEntry,
+): boolean {
+  if (module.publicModule) return true;
+  if (!user) return false;
+  if (user.role === "admin" || user.modules.includes("*")) return true;
+  if (module.adminOnly) return false;
+  return Boolean(module.moduleKey && user.modules.includes(module.moduleKey));
+}
+
 function AuthenticatedRoute({ children }: { children: ReactNode }) {
   const { status } = useAuth();
 
@@ -183,6 +202,7 @@ function AuthenticatedRoute({ children }: { children: ReactNode }) {
 
 function PortalLayout({ children }: { children: ReactNode }) {
   const { signOut, user } = useAuth();
+  const availableModules = modules.filter((module) => canAccessModule(user, module));
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-950">
@@ -192,7 +212,7 @@ function PortalLayout({ children }: { children: ReactNode }) {
             RemiHub
           </a>
           <nav aria-label="RemiHub modules" className="flex flex-wrap gap-2">
-            {modules.map((module) => (
+            {availableModules.map((module) => (
               <a
                 className="rounded-md px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
                 href={module.href}
@@ -223,6 +243,8 @@ function PortalLayout({ children }: { children: ReactNode }) {
 }
 
 function PortalHome() {
+  const { user } = useAuth();
+  const availableModules = modules.filter((module) => canAccessModule(user, module));
   return (
     <PortalLayout>
       <main className="mx-auto max-w-7xl px-4 py-8">
@@ -234,7 +256,7 @@ function PortalHome() {
         </div>
 
         <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {modules.map((module) => (
+          {availableModules.map((module) => (
             <a
               className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow"
               href={module.href}
@@ -273,6 +295,24 @@ function PortalHome() {
 
 function PrivateApp() {
   const path = window.location.pathname;
+  const { user } = useAuth();
+  const requestedModule = path.startsWith("/portal/downloads")
+    ? modules.find((module) => module.moduleKey === "plex")
+    : path.startsWith("/portal/finance")
+      ? modules.find((module) => module.moduleKey === "finance")
+      : path.startsWith("/portal/fitness")
+        ? modules.find((module) => module.moduleKey === "fitness")
+        : path.startsWith("/storage")
+          ? modules.find((module) => module.moduleKey === "rh_storage")
+          : path.startsWith("/agent")
+            ? modules.find((module) => module.name === "Agent")
+            : path.startsWith("/health")
+              ? modules.find((module) => module.name === "Health")
+              : undefined;
+
+  if (requestedModule && !canAccessModule(user, requestedModule)) {
+    return <PortalHome />;
+  }
 
   if (path === "/portal/downloads" || path.startsWith("/portal/downloads/")) {
     return (
