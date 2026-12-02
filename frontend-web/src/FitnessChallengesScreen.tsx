@@ -10,6 +10,7 @@ import {
   updateEntry, uploadPhoto,
 } from "./api/fitnessChallengesApi";
 import type { Challenge, Entry, Photo } from "./api/fitnessChallengesApi";
+import { durationParts, durationSeconds, formatDuration, formatPace } from "./fitnessChallengeDuration";
 import { saveExistingChallenge } from "./fitnessChallengeSave";
 import WeightChallengePanel from "./WeightChallengePanel";
 
@@ -81,7 +82,9 @@ export default function FitnessChallengesScreen() {
   const [entryDate, setEntryDate] = useState(dateToday());
   const [distance, setDistance] = useState("");
   const [workoutDetails, setWorkoutDetails] = useState("");
-  const [duration, setDuration] = useState("");
+  const [durationHours, setDurationHours] = useState("");
+  const [durationMinutes, setDurationMinutes] = useState("");
+  const [durationRemainingSeconds, setDurationRemainingSeconds] = useState("");
   const [notes, setNotes] = useState("");
   const [files, setFiles] = useState<File[]>([]);
 
@@ -157,16 +160,18 @@ export default function FitnessChallengesScreen() {
     setEditingEntry(entry?.id || null); setEntryDate(entry?.activity_date || detail?.today || dateToday());
     setDistance(entry?.distance_miles != null ? String(entry.distance_miles) : "");
     setWorkoutDetails(entry?.workout_details || "");
-    setDuration(entry?.duration_seconds ? String(Math.round(entry.duration_seconds / 60)) : "");
+    const [hours, minutes, seconds] = durationParts(entry?.duration_seconds ?? null);
+    setDurationHours(hours); setDurationMinutes(minutes); setDurationRemainingSeconds(seconds);
     setNotes(entry?.notes || ""); setFiles([]);
   }
   async function saveEntry(event: FormEvent) {
     event.preventDefault(); if (!selected) return;
     setBusy(true); setError("");
     try {
+      const totalDurationSeconds = durationSeconds(durationHours, durationMinutes, durationRemainingSeconds);
       const data = { activity_date: entryDate,
         ...(detail?.challenge_type === "weekly_workouts" ? { workout_details: workoutDetails || null } : { distance_miles: Number(distance) }),
-        duration_seconds: duration ? Number(duration) * 60 : null, notes: notes || null };
+        duration_seconds: totalDurationSeconds, notes: notes || null };
       const saved = editingEntry ? await updateEntry(selected, editingEntry, data) : await createEntry(selected, data);
       setEditingEntry(saved.id);
       for (const file of files) await uploadPhoto(selected, saved.id, file);
@@ -269,7 +274,11 @@ export default function FitnessChallengesScreen() {
             <div className="grid gap-3 sm:grid-cols-3">
               <label>Date<input className={inputClass} type="date" min={detail.start_date} max={detail.challenge_type === "weekly_workouts" && detail.today < detail.deadline ? detail.today : detail.deadline} value={entryDate} onChange={(e) => setEntryDate(e.target.value)} required /></label>
               {detail.challenge_type === "cumulative_distance" && <label>Distance (miles)<input className={inputClass} type="number" min="0.01" step="0.01" value={distance} onChange={(e) => setDistance(e.target.value)} required /></label>}
-              <label>Duration (minutes, optional)<input className={inputClass} type="number" min="1" max="14400" value={duration} onChange={(e) => setDuration(e.target.value)} /></label>
+              <fieldset className="sm:col-span-3"><legend>Duration (optional)</legend><div className="grid grid-cols-3 gap-2">
+                <label>Hours<input className={inputClass} type="number" min="0" max="240" step="1" value={durationHours} onChange={(e) => setDurationHours(e.target.value)} /></label>
+                <label>Minutes<input className={inputClass} type="number" min="0" max="59" step="1" value={durationMinutes} onChange={(e) => setDurationMinutes(e.target.value)} /></label>
+                <label>Seconds<input className={inputClass} type="number" min="0" max="59" step="1" value={durationRemainingSeconds} onChange={(e) => setDurationRemainingSeconds(e.target.value)} /></label>
+              </div></fieldset>
             </div>
             {detail.challenge_type === "weekly_workouts" && <label className="block">Workout details (optional)<textarea className={inputClass} value={workoutDetails} onChange={(e) => setWorkoutDetails(e.target.value)} maxLength={4000} /></label>}
             <label className="block">Notes (optional)<textarea className={inputClass} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={4000} /></label>
@@ -279,7 +288,7 @@ export default function FitnessChallengesScreen() {
           </form>}
           <section><h3 className="mb-3 text-xl font-bold">Activity history</h3><div className="space-y-3">{feed.map((entry) => <article key={entry.id} className="rounded-xl border bg-white p-4 shadow-sm">
             <div className="flex flex-wrap justify-between gap-2"><strong>{label(entry.display_name, entry.email)}</strong><span className="text-slate-600">{entry.activity_date}</span></div>
-            <p className="mt-1 font-semibold">{entry.distance_miles != null ? `${miles(entry.distance_miles)} miles` : "Workout"}{entry.duration_seconds ? ` · ${Math.round(entry.duration_seconds / 60)} min` : ""}</p>
+            <p className="mt-1 font-semibold">{entry.distance_miles != null ? `${miles(entry.distance_miles)} miles` : "Workout"}{entry.duration_seconds != null ? ` · Duration ${formatDuration(entry.duration_seconds)}` : ""}{formatPace(entry.duration_seconds, entry.distance_miles) ? ` · Pace ${formatPace(entry.duration_seconds, entry.distance_miles)}` : ""}</p>
             {entry.workout_details && <p className="mt-2 whitespace-pre-wrap">{entry.workout_details}</p>}
             {entry.notes && <p className="mt-2 whitespace-pre-wrap">{entry.notes}</p>}
             <PhotoGallery photos={entry.photos} />

@@ -30,7 +30,7 @@ class OfflinePool:
 pool.ThreadedConnectionPool = OfflinePool
 
 from backend.core.auth import AuthenticatedPrincipal, require_module_access
-from backend.models.fitness_challenges_models import ChallengeCreate
+from backend.models.fitness_challenges_models import ChallengeCreate, EntryCreate, EntryUpdate
 from backend.routers import fitness_challenges as router
 from backend.services import fitness_challenges_media as media
 from backend.services import fitness_challenges_weight as weight
@@ -69,6 +69,61 @@ class Cursor:
 
 
 class ChallengeTests(unittest.TestCase):
+    def test_entry_duration_contract_accepts_exact_seconds_and_optional_duration(self):
+        base = {"activity_date": "2026-12-02", "distance_miles": "1.25"}
+        self.assertIsNone(EntryCreate(**base).duration_seconds)
+        self.assertEqual(EntryCreate(**base, duration_seconds=3723).duration_seconds, 3723)
+        self.assertEqual(EntryCreate(**base, duration_seconds=1).duration_seconds, 1)
+        self.assertEqual(EntryUpdate(duration_seconds=3723).model_dump(exclude_unset=True),
+                         {"duration_seconds": 3723})
+        self.assertEqual(EntryUpdate(duration_seconds=None).model_dump(exclude_unset=True),
+                         {"duration_seconds": None})
+        for invalid in (0, 864001):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                EntryCreate(**base, duration_seconds=invalid)
+
+    def test_entry_create_and_history_keep_seconds_without_rounding(self):
+        challenge = {"id": CHALLENGE, "challenge_type": "cumulative_distance",
+                     "start_date": date(2026, 12, 1), "deadline": date(2026, 12, 31)}
+        entry = {"id": ENTRY, "challenge_id": CHALLENGE, "user_id": USER,
+                 "activity_date": date(2026, 12, 2), "distance_miles": Decimal("1.25"),
+                 "duration_seconds": 3723, "workout_details": None, "notes": None}
+        cur = Cursor([challenge, entry, challenge, [entry], []])
+
+        @contextmanager
+        def tx():
+            yield cur
+
+        with patch.object(service, "transaction", tx):
+            created = service.create_entry(CHALLENGE, USER, EntryCreate(
+                activity_date="2026-12-02", distance_miles="1.25",
+                duration_seconds=3723).model_dump())
+            history = service.list_entries(CHALLENGE, USER)
+        self.assertEqual(cur.queries[1][1][5], 3723)
+        self.assertEqual(created["duration_seconds"], 3723)
+        self.assertEqual(history[0]["duration_seconds"], 3723)
+
+    def test_entry_update_preserves_exact_seconds_and_can_clear_duration(self):
+        challenge = {"id": CHALLENGE, "challenge_type": "cumulative_distance",
+                     "start_date": date(2026, 12, 1), "deadline": date(2026, 12, 31)}
+        original = {"id": ENTRY, "activity_date": date(2026, 12, 2),
+                    "distance_miles": Decimal("1.25"), "workout_details": None,
+                    "duration_seconds": 3600}
+
+        @contextmanager
+        def tx():
+            yield cur
+
+        for duration in (3723, None):
+            with self.subTest(duration=duration):
+                cur = Cursor([challenge, challenge, original,
+                              {**original, "duration_seconds": duration}])
+                with patch.object(service, "transaction", tx):
+                    updated = service.update_entry(CHALLENGE, ENTRY, USER,
+                        EntryUpdate(duration_seconds=duration).model_dump(exclude_unset=True))
+                self.assertEqual(cur.queries[-1][1], [duration, ENTRY])
+                self.assertEqual(updated["duration_seconds"], duration)
+
     def test_participant_replacement_never_uses_empty_user_id(self):
         cur = Cursor([{"id": UUID(CHALLENGE)}, [{"id": UUID(USER)}]])
         @contextmanager
