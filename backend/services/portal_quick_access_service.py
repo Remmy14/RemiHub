@@ -1,6 +1,6 @@
 """Store the ordered portal shortcuts for one authenticated account."""
 
-from backend.services.user_access_service import _connection, _finish_connection
+from backend.services.user_access_service import _connection, _release_connection, _rollback_after_error
 
 
 def get_shortcuts(user_id: str, conn=None) -> list[str] | None:
@@ -12,11 +12,14 @@ def get_shortcuts(user_id: str, conn=None) -> list[str] | None:
                 (user_id,),
             )
             row = cur.fetchone()
-        _finish_connection(connection, owns_connection)
-        return list(row[0]) if row is not None else None
+        result = list(row[0]) if row is not None else None
+        connection.commit()
+        return result
     except Exception:
-        _finish_connection(connection, owns_connection, failed=True)
+        _rollback_after_error(connection)
         raise
+    finally:
+        _release_connection(connection, owns_connection)
 
 
 def save_shortcuts(user_id: str, shortcuts: list[str], conn=None) -> list[str]:
@@ -33,8 +36,10 @@ def save_shortcuts(user_id: str, shortcuts: list[str], conn=None) -> list[str]:
                 """,
                 (user_id, shortcuts),
             )
-        _finish_connection(connection, owns_connection)
+        connection.commit()
         return shortcuts
     except Exception:
-        _finish_connection(connection, owns_connection, failed=True)
+        _rollback_after_error(connection)
         raise
+    finally:
+        _release_connection(connection, owns_connection)
