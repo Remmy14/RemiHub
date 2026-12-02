@@ -10,6 +10,7 @@ import {
   updateEntry, uploadPhoto,
 } from "./api/fitnessChallengesApi";
 import type { Challenge, Entry, Photo } from "./api/fitnessChallengesApi";
+import { saveExistingChallenge } from "./fitnessChallengeSave";
 import WeightChallengePanel from "./WeightChallengePanel";
 
 function PhotoImage({ url, alt, className }: { url: string; alt: string; className: string }) {
@@ -125,8 +126,25 @@ export default function FitnessChallengesScreen() {
           ? { activity_description: activityDescription || null, required_workouts_per_week: Number(weeklyGoal) }
           : { activity, target_distance_miles: Number(target) }) };
       if (editingChallenge && selected) {
-        await updateChallenge(selected, data);
-        await replaceParticipants(selected, participantIds);
+        const originalIds = detail?.participants?.map((person) => person.user_id) || [];
+        const { details, participantsFailed, participantsError } = await saveExistingChallenge(
+          selected, data, participantIds, originalIds, updateChallenge, replaceParticipants,
+        );
+        if (participantsFailed) {
+          // PATCH committed independently of PUT. Show its saved values even if refresh fails.
+          setDetail((old) => old?.id === selected ? { ...old, ...details } : old);
+          setList((old) => old.map((item) => item.id === selected ? { ...item, ...details } : item));
+          const persisted = await challenge(selected).catch(() => null);
+          if (persisted) {
+            setDetail(persisted);
+            beginAdmin(persisted);
+          } else if (detail) {
+            beginAdmin({ ...detail, ...details });
+          }
+          await loadList().catch(() => undefined);
+          setError(`Challenge details were saved, but participants could not be updated: ${String(participantsError)}`);
+          return;
+        }
         await loadDetail(selected);
       } else {
         const created = await createChallenge({ ...data, challenge_type: challengeType, participant_ids: participantIds });

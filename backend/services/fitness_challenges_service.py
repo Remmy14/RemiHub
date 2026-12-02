@@ -61,12 +61,14 @@ def _public_entry(row, challenge_type):
 
 
 def assert_challenge(cur, challenge_id, user_id, admin=False):
+    if admin:
+        return _one(cur, "SELECT c.* FROM public.fitness_challenges c WHERE c.id=%s", (challenge_id,))
     return _one(cur, """
         SELECT c.* FROM public.fitness_challenges c
-        WHERE c.id=%s AND (%s OR EXISTS (
+        WHERE c.id=%s AND EXISTS (
             SELECT 1 FROM public.fitness_challenge_memberships m
-            WHERE m.challenge_id=c.id AND m.user_id=%s))
-        """, (challenge_id, admin, user_id))
+            WHERE m.challenge_id=c.id AND m.user_id=%s)
+        """, (challenge_id, user_id))
 
 
 def assert_entry(cur, challenge_id, entry_id, user_id, admin=False, owner=False):
@@ -142,7 +144,7 @@ def update(challenge_id, values):
 
 def replace_participants(challenge_id, participants):
     with transaction() as cur:
-        assert_challenge(cur, challenge_id, "", True)
+        assert_challenge(cur, challenge_id, None, True)
         ids = _validate_members(cur, participants)
         # Membership deletion cascades consent first. Clearing photo flags
         # afterwards keeps the lock order consistent with photo sharing and
@@ -156,7 +158,7 @@ def replace_participants(challenge_id, participants):
         cur.executemany("""INSERT INTO public.fitness_challenge_memberships(challenge_id,user_id)
                            VALUES (%s,%s) ON CONFLICT DO NOTHING""",
                         [(challenge_id, member) for member in ids])
-    return detail(challenge_id, "", True)
+    return detail(challenge_id, None, True)
 
 
 def list_challenges(user_id, admin=False):

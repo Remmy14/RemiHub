@@ -64,8 +64,22 @@ class Cursor:
     def fetchall(self):
         return self.rows.pop(0) if self.rows else []
 
+    def executemany(self, query, args):
+        self.queries.append((query, args))
+
 
 class ChallengeTests(unittest.TestCase):
+    def test_participant_replacement_never_uses_empty_user_id(self):
+        cur = Cursor([{"id": UUID(CHALLENGE)}, [{"id": UUID(USER)}]])
+        @contextmanager
+        def tx():
+            yield cur
+        with patch.object(service, "transaction", tx), patch.object(service, "detail", return_value={}) as detail:
+            service.replace_participants(CHALLENGE, [USER])
+        self.assertEqual(cur.queries[0][1], (CHALLENGE,))
+        self.assertNotIn("fitness_challenge_memberships", cur.queries[0][0])
+        detail.assert_called_once_with(CHALLENGE, None, True)
+
     def test_weight_contract_requires_weekday_and_rejects_distance_fields(self):
         payload = {"name": "Personal progress", "challenge_type": "percentage_weight_loss",
                    "start_date": "2026-12-01", "deadline": "2026-12-31",
@@ -166,7 +180,7 @@ class ChallengeTests(unittest.TestCase):
             weight_media._photo(cur, CHALLENGE, ENTRY, OTHER, USER, admin=True)
         self.assertEqual(len(cur.queries), 1)
         self.assertIn("fitness_challenge_memberships", cur.queries[0][0])
-        self.assertEqual(cur.queries[0][1], (CHALLENGE, False, USER))
+        self.assertEqual(cur.queries[0][1], (CHALLENGE, USER))
 
     def test_owner_can_fetch_private_weight_photo_while_a_member(self):
         photo = {"user_id": USER, "share_photo": False, "storage_key": ENTRY}
@@ -291,7 +305,7 @@ class ChallengeTests(unittest.TestCase):
             service.assert_challenge(cur, CHALLENGE, USER)
         sql, args = cur.queries[0]
         self.assertIn("fitness_challenge_memberships", sql)
-        self.assertEqual(args, (CHALLENGE, False, USER))
+        self.assertEqual(args, (CHALLENGE, USER))
 
     def test_entry_write_requires_ownership(self):
         cur = Cursor([{"id": CHALLENGE}, None])
