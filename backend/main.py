@@ -36,6 +36,7 @@ from backend.routers import (
         finance,
         health,
         notifications,
+        portal_preferences,
         plex,
         pool,
         race,
@@ -175,7 +176,7 @@ module_protected_routers = [
     (adventures.router, "adventures"),
 ]
 
-authenticated_shared_routers = [notifications.router, app_update.router]
+authenticated_shared_routers = [notifications.router, app_update.router, portal_preferences.router]
 
 for router, module_key in module_protected_routers:
     app.include_router(

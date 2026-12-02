@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import AgentScreen from "./AgentScreen";
 import { AuthProvider, useAuth } from "./auth/AuthProvider";
+import { refreshAuthenticatedUser } from "./auth/firebaseAuth";
+import { loadQuickAccess, saveQuickAccess } from "./api/quickAccessApi";
 import DraftCompanionScreen from "./DraftCompanionScreen";
 import DownloadsScreen from "./DownloadsScreen";
 import FitnessScreen from "./FitnessScreen";
@@ -11,9 +13,11 @@ import FinanceScreen from "./FinanceScreen";
 import HealthScreen from "./HealthScreen";
 import RaceScreen from "./RaceScreen";
 import RhStorageStatusScreen from "./RhStorageStatusScreen";
+import { moveShortcut, visibleShortcuts } from "./quickAccess";
 import UserManagementScreen from "./UserManagementScreen";
 
 type ModuleEntry = {
+  id: string;
   name: string;
   description: string;
   href: string;
@@ -26,6 +30,7 @@ type ModuleEntry = {
 
 const modules: ModuleEntry[] = [
   {
+    id: "race_day",
     name: "Race Day",
     description: "Live Indy 500 pool standings for the family race day view.",
     href: "/race",
@@ -34,6 +39,7 @@ const modules: ModuleEntry[] = [
     publicModule: true,
   },
   {
+    id: "race_draft",
     name: "Race Draft",
     description: "Draft companion for pool selection and available drivers.",
     href: "/race/draft",
@@ -42,6 +48,7 @@ const modules: ModuleEntry[] = [
     publicModule: true,
   },
   {
+    id: "finance",
     name: "Finance",
     description: "Financial snapshots, history, and account management.",
     href: "/portal/finance",
@@ -50,6 +57,7 @@ const modules: ModuleEntry[] = [
     moduleKey: "finance",
   },
   {
+    id: "plex",
     name: "Plex Monitor",
     description: "Track downloads from submission through Plex processing.",
     href: "/portal/downloads",
@@ -58,6 +66,7 @@ const modules: ModuleEntry[] = [
     moduleKey: "plex",
   },
   {
+    id: "fitness",
     name: "Fitness",
     description: "Scheduled workouts, running, reusable templates, and training plans.",
     href: "/portal/fitness",
@@ -66,6 +75,7 @@ const modules: ModuleEntry[] = [
     moduleKey: "fitness",
   },
   {
+    id: "fitness_challenges",
     name: "Fitness Challenges",
     description: "Shared distance goals and activity history.",
     href: "/portal/fitness-challenges",
@@ -74,6 +84,7 @@ const modules: ModuleEntry[] = [
     moduleKey: "fitness_challenges",
   },
   {
+    id: "rh_storage",
     name: "RH-Storage",
     description: "Storage pool health and repair status.",
     href: "/storage",
@@ -82,6 +93,7 @@ const modules: ModuleEntry[] = [
     moduleKey: "rh_storage",
   },
   {
+    id: "agent",
     name: "Agent",
     description: "Deployment and agent workflow controls.",
     href: "/agent",
@@ -90,6 +102,7 @@ const modules: ModuleEntry[] = [
     adminOnly: true,
   },
   {
+    id: "health",
     name: "Health",
     description: "Service health and operational status.",
     href: "/health",
@@ -98,6 +111,7 @@ const modules: ModuleEntry[] = [
     adminOnly: true,
   },
   {
+    id: "user_management",
     name: "User Management",
     description: "Enroll members and manage private module access.",
     href: "/portal/users",
@@ -220,39 +234,201 @@ function AuthenticatedRoute({ children }: { children: ReactNode }) {
 
 function PortalLayout({ children }: { children: ReactNode }) {
   const { signOut, user } = useAuth();
-  const availableModules = modules.filter((module) => canAccessModule(user, module));
+  const [savedShortcuts, setSavedShortcuts] = useState<string[] | null>(null);
+  const [preferenceError, setPreferenceError] = useState<string | null>(null);
+  const [preferenceUnavailable, setPreferenceUnavailable] = useState(false);
+  const [preferenceLoading, setPreferenceLoading] = useState(true);
+  const [accessFresh, setAccessFresh] = useState(true);
+  const [openMenu, setOpenMenu] = useState<"modules" | "account" | "edit" | null>(null);
+  const [draftShortcuts, setDraftShortcuts] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+  const headerRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    setPreferenceLoading(true);
+    loadQuickAccess()
+      .then((shortcuts) => { if (active) { setSavedShortcuts(shortcuts); setPreferenceUnavailable(false); setPreferenceError(null); } })
+      .catch(() => { if (active) { setPreferenceUnavailable(true); setPreferenceError("Quick Access could not be loaded."); } })
+      .finally(() => { if (active) setPreferenceLoading(false); });
+    return () => { active = false; };
+  }, [user?.id]);
+
+  useEffect(() => {
+    const onFocus = () => {
+      setAccessFresh(false);
+      setOpenMenu(null);
+      void refreshAuthenticatedUser()
+        .then(() => setAccessFresh(true))
+        .catch(() => setAccessFresh(false));
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      if (!headerRef.current?.contains(event.target as Node)) setOpenMenu(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenMenu(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+
+  const availableModules = modules.filter((module) =>
+    module.publicModule || (accessFresh && canAccessModule(user, module))
+  );
+  const sortedModules = [...availableModules].sort((a, b) => a.name.localeCompare(b.name));
+  const quickModules = preferenceLoading ? [] : visibleShortcuts(availableModules, savedShortcuts);
+  const draftModules = visibleShortcuts(availableModules, draftShortcuts);
+
+  const openModules = async () => {
+    if (openMenu === "modules") { setOpenMenu(null); return; }
+    setAccessFresh(false);
+    try {
+      await refreshAuthenticatedUser();
+      setAccessFresh(true);
+      setPreferenceError(null);
+      setOpenMenu("modules");
+    } catch {
+      setPreferenceError("Unable to refresh module access. Try again.");
+    }
+  };
+
+  const openEditor = async () => {
+    if (openMenu === "edit") { setOpenMenu(null); return; }
+    setAccessFresh(false);
+    try {
+      const refreshedUser = await refreshAuthenticatedUser();
+      setAccessFresh(true);
+      setPreferenceError(null);
+      setDraftShortcuts(visibleShortcuts(
+        modules.filter((module) => canAccessModule(refreshedUser, module)),
+        savedShortcuts,
+      ).map((module) => module.id));
+      setOpenMenu("edit");
+    } catch {
+      setPreferenceError("Unable to refresh module access. Try again.");
+    }
+  };
+
+  const saveEditor = async () => {
+    setSaving(true);
+    setPreferenceError(null);
+    try {
+      const allowedIds = new Set(availableModules.map((module) => module.id));
+      const shortcuts = await saveQuickAccess(draftShortcuts.filter((id) => allowedIds.has(id)));
+      setSavedShortcuts(shortcuts);
+      setOpenMenu(null);
+    } catch {
+      setPreferenceError("Quick Access could not be saved. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-950">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-4">
-          <a className="text-xl font-black" href="/">
+      <header ref={headerRef} className="relative z-40 border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-7xl items-center gap-1 px-2 py-3 sm:gap-4 sm:px-4">
+          <a className="shrink-0 text-base font-black sm:text-xl" href="/">
             RemiHub
           </a>
-          <nav aria-label="RemiHub modules" className="flex flex-wrap gap-2">
-            {availableModules.map((module) => (
-              <a
-                className="rounded-md px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
-                href={module.href}
-                key={module.name}
-              >
-                {module.name}
-              </a>
+          <div className="relative shrink-0">
+            <button aria-label="All Modules" aria-expanded={openMenu === "modules"} aria-haspopup="true"
+              className="rounded-md border border-slate-300 px-2 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 sm:px-3"
+              onClick={() => void openModules()} type="button"><span className="sm:hidden">Modules</span><span className="hidden sm:inline">All Modules</span> ▾</button>
+            {openMenu === "modules" && (
+              <nav aria-label="All Modules" className="absolute left-0 top-full mt-2 max-h-[70vh] w-56 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
+                {sortedModules.map((module) => (
+                  <a className="block rounded-md px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 focus:bg-slate-100"
+                    href={module.href} key={module.id}>{module.name}</a>
+                ))}
+              </nav>
+            )}
+          </div>
+          <nav aria-label="Quick Access" className="hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap md:flex">
+            {quickModules.map((module) => (
+              <a className="shrink-0 rounded-md px-2 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                href={module.href} key={module.id}>{module.name}</a>
             ))}
           </nav>
-          <div className="flex items-center gap-3">
-            <div className="max-w-[12rem] truncate text-sm text-slate-600">
-              {user?.displayName || user?.email}
-            </div>
-            <button
-              className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
-              onClick={signOut}
-              type="button"
-            >
-              Sign out
+          <div className="relative ml-auto shrink-0">
+            <button aria-expanded={openMenu === "edit"} aria-haspopup="true"
+              className="rounded-md px-2 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+              disabled={preferenceLoading || preferenceUnavailable}
+              onClick={() => void openEditor()} type="button"><span className="sm:hidden">Edit</span><span className="hidden sm:inline">Edit shortcuts</span></button>
+            {openMenu === "edit" && (
+              <section aria-label="Edit Quick Access" className="fixed left-2 right-2 top-14 max-h-[75vh] overflow-y-auto rounded-lg border border-slate-200 bg-white p-4 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80">
+                <h2 className="text-sm font-black">Quick Access</h2>
+                <p className="mt-1 text-xs text-slate-600">Choose up to six modules. Use arrows to change their order.</p>
+                <ul className="mt-3 space-y-1">
+                  {draftModules.map((module, index) => (
+                    <li className="flex items-center gap-1 text-sm" key={module.id}>
+                      <span className="min-w-0 flex-1 truncate">{module.name}</span>
+                      <button aria-label={`Move ${module.name} up`} className="rounded px-2 py-1 hover:bg-slate-100 disabled:text-slate-300"
+                        disabled={index === 0} onClick={() => setDraftShortcuts(moveShortcut(draftShortcuts, index, -1))} type="button">↑</button>
+                      <button aria-label={`Move ${module.name} down`} className="rounded px-2 py-1 hover:bg-slate-100 disabled:text-slate-300"
+                        disabled={index === draftModules.length - 1} onClick={() => setDraftShortcuts(moveShortcut(draftShortcuts, index, 1))} type="button">↓</button>
+                      <button aria-label={`Remove ${module.name}`} className="rounded px-2 py-1 text-red-700 hover:bg-red-50"
+                        onClick={() => setDraftShortcuts(draftShortcuts.filter((id) => id !== module.id))} type="button">×</button>
+                    </li>
+                  ))}
+                </ul>
+                <label className="mt-3 block text-xs font-semibold text-slate-700" htmlFor="quick-access-add">Add module</label>
+                <select id="quick-access-add" className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-sm"
+                  disabled={draftShortcuts.length >= 6} value=""
+                  onChange={(event) => { if (event.target.value) setDraftShortcuts([...draftShortcuts, event.target.value]); }}>
+                  <option value="">Select a module...</option>
+                  {sortedModules.filter((module) => !draftShortcuts.includes(module.id)).map((module) => (
+                    <option key={module.id} value={module.id}>{module.name}</option>
+                  ))}
+                </select>
+                <div className="mt-4 flex justify-end gap-2">
+                  <button className="rounded-md px-3 py-2 text-sm font-semibold hover:bg-slate-100" onClick={() => setOpenMenu(null)} type="button">Cancel</button>
+                  <button className="rounded-md bg-slate-950 px-3 py-2 text-sm font-bold text-white disabled:bg-slate-400"
+                    disabled={saving} onClick={() => void saveEditor()} type="button">{saving ? "Saving..." : "Save"}</button>
+                </div>
+              </section>
+            )}
+          </div>
+          <div className="relative shrink-0">
+            <button aria-expanded={openMenu === "account"} aria-haspopup="true" aria-label="Account menu"
+              className="max-w-28 truncate rounded-md border border-slate-300 px-2 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 sm:max-w-40 sm:px-3"
+              onClick={() => setOpenMenu(openMenu === "account" ? null : "account")} type="button">
+              <span className="sm:hidden">Account</span><span className="hidden sm:inline">{user?.displayName || user?.email || "Account"}</span> ▾
             </button>
+            {openMenu === "account" && (
+              <div className="absolute right-0 top-full mt-2 w-56 max-w-[calc(100vw-2rem)] rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+                <div className="break-words border-b border-slate-100 px-2 py-2 text-sm text-slate-600">
+                  <div className="font-bold text-slate-900">{user?.displayName || user?.email}</div>
+                  {user?.displayName && <div>{user.email}</div>}
+                </div>
+                <button className="mt-1 w-full rounded-md px-2 py-2 text-left text-sm font-semibold hover:bg-slate-100"
+                  onClick={signOut} type="button">Sign out</button>
+              </div>
+            )}
           </div>
         </div>
+        <div className="mx-auto flex max-w-7xl items-center gap-2 px-2 pb-2 sm:px-4 md:hidden">
+          <nav aria-label="Quick Access" className="flex min-w-0 flex-1 gap-1 overflow-x-auto whitespace-nowrap">
+            {quickModules.map((module) => (
+              <a className="shrink-0 rounded-md px-2 py-1 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                href={module.href} key={module.id}>{module.name}</a>
+            ))}
+          </nav>
+        </div>
+        {preferenceError && (
+          <div role="status" className="mx-auto max-w-7xl px-4 pb-2 text-xs text-red-700">
+            {preferenceError}
+          </div>
+        )}
       </header>
 
       {children}

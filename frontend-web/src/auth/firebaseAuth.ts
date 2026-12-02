@@ -44,28 +44,15 @@ function emit(nextSnapshot: AuthSnapshot) {
 async function syncAuthenticatedUser(user: User) {
   emit({ status: "checking", user: null, error: null });
   try {
-    const token = await user.getIdToken();
-    const response = await fetch("/auth/me", {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const body = await response.json().catch(() => null);
-    if (!response.ok || body?.success !== true || !body?.data) {
-      const detail = typeof body?.detail === "string" ? body.detail : "Unable to verify RemiHub access.";
-      throw new Error(detail);
-    }
-    const identity = body.data;
+    const identity = await fetchIdentity(user);
+    if (currentFirebaseUser !== user) return;
     emit({
       status: "authenticated",
-      user: {
-        id: identity.id,
-        email: identity.email ?? user.email,
-        displayName: identity.display_name ?? user.displayName,
-        role: identity.role,
-        modules: Array.isArray(identity.modules) ? identity.modules : [],
-      },
+      user: identity,
       error: null,
     });
   } catch (error) {
+    if (currentFirebaseUser !== user) return;
     currentFirebaseUser = user;
     emit({
       status: "unauthenticated",
@@ -73,6 +60,41 @@ async function syncAuthenticatedUser(user: User) {
       error: error instanceof Error ? error.message : "Unable to verify RemiHub access.",
     });
   }
+}
+
+async function fetchIdentity(user: User): Promise<AuthUser> {
+  const token = await user.getIdToken();
+  const response = await fetch("/auth/me", {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.success !== true || !body?.data) {
+    const detail = typeof body?.detail === "string" ? body.detail : "Unable to verify RemiHub access.";
+    if (response.status === 401 || response.status === 403) {
+      markAuthenticationExpired(detail);
+    }
+    throw new Error(detail);
+  }
+  const identity = body.data;
+  return {
+    id: identity.id,
+    email: identity.email ?? user.email,
+    displayName: identity.display_name ?? user.displayName,
+    role: identity.role,
+    modules: Array.isArray(identity.modules) ? identity.modules : [],
+  };
+}
+
+export async function refreshAuthenticatedUser(): Promise<AuthUser> {
+  const user = currentFirebaseUser ?? auth.currentUser;
+  if (!user) throw new Error("Authentication required.");
+  const identity = await fetchIdentity(user);
+  if (currentFirebaseUser === user && snapshot.status === "authenticated") {
+    emit({ status: "authenticated", user: identity, error: null });
+    return identity;
+  }
+  throw new Error("The authenticated user changed during refresh.");
 }
 
 onAuthStateChanged(
