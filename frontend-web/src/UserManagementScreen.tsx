@@ -9,18 +9,21 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "The request could not be completed.";
 }
 
-function MemberEditor({ user, onSaved }: { user: EnrolledUser; onSaved: (user: EnrolledUser) => void }) {
+function UserCard({ user, onSaved }: { user: EnrolledUser; onSaved: (user: EnrolledUser) => void }) {
+  const [expanded, setExpanded] = useState(false);
   const [active, setActive] = useState(user.is_active);
   const [grants, setGrants] = useState<string[]>(user.modules);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const options = grantOptions(user.modules);
-  const changed = active !== user.is_active ||
-    JSON.stringify(replacementGrants(grants)) !== JSON.stringify(replacementGrants(user.modules));
+  const changed = user.role === "member" && (active !== user.is_active ||
+    JSON.stringify(replacementGrants(grants)) !== JSON.stringify(replacementGrants(user.modules)));
+  const detailsId = `user-details-${user.id}`;
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (user.role !== "member" || !changed || saving) return;
     setSaving(true);
     setError(null);
     setMessage(null);
@@ -38,35 +41,72 @@ function MemberEditor({ user, onSaved }: { user: EnrolledUser; onSaved: (user: E
   }
 
   return (
-    <form onSubmit={save} className="mt-4 border-t border-slate-200 pt-4">
-      <label className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-        <input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} />
-        Active account
-      </label>
-      <fieldset className="mt-5">
-        <legend className="text-sm font-bold text-slate-800">Private module grants</legend>
-        <p className="mt-1 text-sm text-slate-600">Saving replaces this member’s complete grant set. Clear every box to revoke all grants.</p>
-        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {options.map(({ key, label }) => (
-            <label key={key} className="flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
-              <input
-                type="checkbox"
-                checked={grants.includes(key)}
-                onChange={(event) => setGrants((current) => event.target.checked
-                  ? replacementGrants([...current, key])
-                  : current.filter((grant) => grant !== key))}
-              />
-              {label}
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
-      {message && <p role="status" className="mt-3 text-sm text-emerald-700">{message}</p>}
-      <button type="submit" disabled={!changed || saving} className="mt-4 rounded-md bg-slate-950 px-4 py-2 text-sm font-bold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-400">
-        {saving ? "Saving…" : "Save access"}
-      </button>
-    </form>
+    <article className="min-w-0 rounded-lg border border-slate-200 bg-white shadow-sm">
+      <h3>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={detailsId}
+          onClick={() => setExpanded((current) => !current)}
+          className="block w-full rounded-lg p-4 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-950 sm:p-5"
+        >
+          <span className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+            <span className="min-w-0">
+              <span className="block break-words text-lg font-bold">{user.display_name || user.email}</span>
+              {user.display_name && <span className="block break-all text-sm font-normal text-slate-600">{user.email}</span>}
+            </span>
+            <span aria-hidden="true" className="shrink-0 text-sm font-semibold text-slate-700">{expanded ? "Collapse ▲" : "Expand ▼"}</span>
+          </span>
+          <span className="mt-3 flex flex-wrap items-center gap-2 text-xs font-bold">
+            <span className="rounded-full bg-slate-100 px-2 py-1">{user.role === "admin" ? "Administrator" : "Member"}</span>
+            <span className={`rounded-full px-2 py-1 ${user.is_active ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"}`}>{accountStatusLabel(user.is_active)}</span>
+            {user.role === "member" && <span className="rounded-full bg-blue-50 px-2 py-1 text-blue-800">{user.modules.length} explicit module grants</span>}
+            {changed && <span className="rounded-full bg-amber-100 px-2 py-1 text-amber-900">Unsaved changes</span>}
+            {message && !changed && <span className="rounded-full bg-emerald-100 px-2 py-1 text-emerald-800">{message}</span>}
+          </span>
+          <span className="mt-3 block text-sm font-normal text-slate-600">Last login: {lastLoginLabel(user.last_login_at)}</span>
+        </button>
+      </h3>
+      <div id={detailsId} hidden={!expanded} className="border-t border-slate-200 px-4 pb-4 pt-4 sm:px-5 sm:pb-5">
+        <p className="break-all text-xs text-slate-500">Firebase UID: {user.firebase_uid}</p>
+        {user.role === "admin" ? (
+          <p className="mt-3 text-sm text-slate-600">Implicit access to every private module. Administrator access is managed outside this screen.</p>
+        ) : (
+          <form onSubmit={save} className="mt-4">
+            <fieldset disabled={saving}>
+              <label className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                <input type="checkbox" checked={active} onChange={(event) => { setActive(event.target.checked); setError(null); setMessage(null); }} />
+                Active account
+              </label>
+              <fieldset className="mt-5">
+                <legend className="text-sm font-bold text-slate-800">Private module grants</legend>
+                <p className="mt-1 text-sm text-slate-600">Saving replaces this member’s complete grant set. Clear every box to revoke all grants.</p>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {options.map(({ key, label }) => (
+                    <label key={key} className="flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={grants.includes(key)}
+                        onChange={(event) => { setGrants((current) => event.target.checked
+                          ? replacementGrants([...current, key])
+                          : current.filter((grant) => grant !== key)); setError(null); setMessage(null); }}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </fieldset>
+            {changed && <p className="mt-3 text-sm font-semibold text-amber-900">Unsaved changes</p>}
+            {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
+            {message && <p role="status" className="mt-3 text-sm font-semibold text-emerald-700">{message}</p>}
+            <button type="submit" disabled={!changed || saving} className="mt-4 rounded-md bg-slate-950 px-4 py-2 text-sm font-bold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-400">
+              {saving ? "Saving…" : "Save access"}
+            </button>
+          </form>
+        )}
+      </div>
+    </article>
   );
 }
 
@@ -146,25 +186,7 @@ export default function UserManagementScreen() {
         {loadError && <p role="alert" className="mt-3 text-sm text-red-700">{loadError}</p>}
         {!loading && !loadError && users.length === 0 && <p className="mt-3 text-sm">No enrolled users.</p>}
         <div className="mt-3 space-y-4">
-          {users.map((user) => (
-            <article key={user.id} className="min-w-0 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="break-words text-lg font-bold">{user.display_name || user.email}</h3>
-                  <p className="break-all text-sm text-slate-600">{user.email}</p>
-                  <p className="mt-1 break-all text-xs text-slate-500">Firebase UID: {user.firebase_uid}</p>
-                </div>
-                <div className="flex flex-wrap gap-2 text-xs font-bold">
-                  <span className="rounded-full bg-slate-100 px-2 py-1">{user.role === "admin" ? "Administrator" : "Member"}</span>
-                  <span className={`rounded-full px-2 py-1 ${user.is_active ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"}`}>{accountStatusLabel(user.is_active)}</span>
-                </div>
-              </div>
-              <p className="mt-3 text-sm text-slate-600">Last login: {lastLoginLabel(user.last_login_at)}</p>
-              {user.role === "admin" ? (
-                <p className="mt-3 text-sm text-slate-600">Implicit access to every private module. Administrator access is managed outside this screen.</p>
-              ) : <MemberEditor key={`${user.id}:${user.is_active}:${user.modules.join(",")}`} user={user} onSaved={replaceUser} />}
-            </article>
-          ))}
+          {users.map((user) => <UserCard key={user.id} user={user} onSaved={replaceUser} />)}
         </div>
       </section>
       <p className="mt-6 text-sm text-slate-600">Email and display name are read-only here. Administrators must change them through the existing Firebase administration process. RemiHub synchronizes them from the verified Firebase identity on the user’s next authenticated request.</p>

@@ -25,7 +25,7 @@ export function grantOptions(current: string[]): { key: string; label: string }[
   return [
     ...privateModules,
     ...current.filter((key) => !known.has(key)).map((key) => ({ key, label: key })),
-  ];
+  ].sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }) || a.key.localeCompare(b.key));
 }
 
 export function replacementGrants(selected: Iterable<string>): string[] {
