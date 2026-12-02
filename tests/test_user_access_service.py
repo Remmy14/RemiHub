@@ -65,3 +65,26 @@ class UserAccessServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class OwnedConnectionCleanupTests(unittest.TestCase):
+    def test_commit_and_rollback_errors_release_once(self):
+        from backend.services import user_access_service as service
+        import sys
+        import types
+        from unittest.mock import patch
+
+        for operation in ('commit', 'rollback'):
+            with self.subTest(operation=operation):
+                conn = MagicMock()
+                cur = conn.cursor.return_value.__enter__.return_value
+                cur.fetchall.return_value = []
+                if operation == 'rollback':
+                    cur.execute.side_effect = ValueError('query')
+                getattr(conn, operation).side_effect = RuntimeError(operation)
+                db = types.ModuleType('backend.database.database')
+                db.get_db_conn = MagicMock(return_value=conn)
+                db.put_db_conn = MagicMock()
+                with patch.dict(sys.modules, {'backend.database.database': db}):
+                    with self.assertRaisesRegex(RuntimeError, operation):
+                        service.list_users()
+                db.put_db_conn.assert_called_once_with(conn)

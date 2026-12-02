@@ -188,16 +188,18 @@ async def upload(user_id, trip_id, file: UploadFile, caption: str | None = None)
         conn.rollback()
         raise
     finally:
-        if locked:
-            try:
-                conn.rollback()
-                with conn.cursor() as cur:
-                    cur.execute("SELECT pg_advisory_unlock(hashtextextended(%s,0))", (str(key),))
-                conn.commit()
-            except Exception:
-                logger.exception("Failed to release Adventures upload lock")
-                conn.rollback()
-        db.put_db_conn(conn)
+        try:
+            if locked:
+                try:
+                    conn.rollback()
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT pg_advisory_unlock(hashtextextended(%s,0))", (str(key),))
+                    conn.commit()
+                except Exception:
+                    logger.exception("Failed to release Adventures upload lock")
+                    conn.rollback()
+        finally:
+            db.put_db_conn(conn)
 
 
 def get(user_id, trip_id, photo_id):

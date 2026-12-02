@@ -17,6 +17,7 @@ from plexapi.server import PlexServer
 sys.path.append('M:/Q_Drive/Projects/RemiHub/')
 from backend.config import load_application_config
 from backend.core.runtime_paths import ensure_log_directory
+from backend.database.database import PoolAcquisitionTimeout
 from backend.services import plex_service
 
 # ----------------------
@@ -300,9 +301,16 @@ def main():
     tv = plex.library.section('TV Shows')
     movies = plex.library.section('Movies')
 
-    plex_service.recover_processing_files()
-
+    recovery_pending = True
     while True:
+        if recovery_pending:
+            try:
+                plex_service.recover_processing_files()
+                recovery_pending = False
+            except PoolAcquisitionTimeout:
+                logger.warning('Plex startup recovery will retry after database pool timeout')
+                time.sleep(30)
+                continue
         try:
             plex_service.refresh_link_inventory()
         except Exception:

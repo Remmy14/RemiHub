@@ -54,3 +54,9 @@ Before removing the old files from the mounted source checkout:
 
 Never print configuration values during the comparison. Compare section names,
 key names, permissions, and file hashes only.
+
+The runtime `[Database]` section accepts optional `maxconn` (default `20`)
+for the per-process connection pool and `acquisition_timeout` (default `10`,
+in seconds) for waiting when that pool is exhausted. Both values must be
+positive; the timeout may be fractional. Account for all API and worker
+processes when choosing the database's total connection capacity.

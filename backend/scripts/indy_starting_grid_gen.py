@@ -4,7 +4,7 @@ import re
 import requests
 from bs4 import BeautifulSoup
 
-from backend.database.database import get_db_conn
+from backend.database.database import get_db_conn, put_db_conn
 
 
 STARTING_GRID_URL = "https://www.indycar.com/Schedule/2026/Indianapolis-500/starting-grid"
@@ -93,7 +93,7 @@ def update_starting_grid(entries: list[dict]) -> None:
                     ],
                 )
     finally:
-        conn.close()
+        put_db_conn(conn)
 
 
 def main() -> None:

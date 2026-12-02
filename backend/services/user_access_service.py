@@ -23,6 +23,9 @@ def _finish_connection(conn, owns_connection: bool, failed: bool = False):
         conn.rollback()
     else:
         conn.commit()
+
+
+def _release_connection(conn, owns_connection):
     if owns_connection:
         from backend.database.database import put_db_conn
 
@@ -60,11 +63,15 @@ def list_users(conn=None) -> list[dict[str, Any]]:
                 """
             )
             rows = cur.fetchall()
-        _finish_connection(connection, owns_connection)
-        return [_user_dict(row) for row in rows]
+        result = [_user_dict(row) for row in rows]
     except Exception:
         _finish_connection(connection, owns_connection, failed=True)
         raise
+    else:
+        _finish_connection(connection, owns_connection)
+        return result
+    finally:
+        _release_connection(connection, owns_connection)
 
 
 def create_member(firebase_uid: str, email: str, display_name: str | None = None, conn=None):
@@ -82,13 +89,17 @@ def create_member(firebase_uid: str, email: str, display_name: str | None = None
                 (firebase_uid, email, display_name),
             )
             row = cur.fetchone()
-        _finish_connection(connection, owns_connection)
-        return _user_dict(row)
+        result = _user_dict(row)
     except Exception as exc:
         _finish_connection(connection, owns_connection, failed=True)
         if getattr(exc, "pgcode", None) == "23505":
             raise UserConflictError("Firebase identity or email is already enrolled") from exc
         raise
+    else:
+        _finish_connection(connection, owns_connection)
+        return result
+    finally:
+        _release_connection(connection, owns_connection)
 
 
 def update_member_access(
@@ -145,8 +156,11 @@ def update_member_access(
                 (user_id,),
             )
             result = _user_dict(cur.fetchone())
-        _finish_connection(connection, owns_connection)
-        return result
     except Exception:
         _finish_connection(connection, owns_connection, failed=True)
         raise
+    else:
+        _finish_connection(connection, owns_connection)
+        return result
+    finally:
+        _release_connection(connection, owns_connection)
