@@ -38,6 +38,7 @@ def _user_dict(row) -> dict[str, Any]:
         "role": row[4],
         "is_active": row[5],
         "modules": list(row[6] or []),
+        "last_login_at": row[7],
     }
 
 
@@ -50,7 +51,8 @@ def list_users(conn=None) -> list[dict[str, Any]]:
                 SELECT u.id, u.firebase_uid, u.email, u.display_name, u.role,
                        u.is_active,
                        COALESCE(array_agg(m.module_key ORDER BY m.module_key)
-                           FILTER (WHERE m.module_key IS NOT NULL), ARRAY[]::text[])
+                           FILTER (WHERE m.module_key IS NOT NULL), ARRAY[]::text[]),
+                       u.last_login_at
                 FROM public.remihub_users AS u
                 LEFT JOIN public.remihub_user_modules AS m ON m.user_id = u.id
                 GROUP BY u.id
@@ -75,7 +77,7 @@ def create_member(firebase_uid: str, email: str, display_name: str | None = None
                     (firebase_uid, email, display_name, role, is_active)
                 VALUES (%s, %s, %s, 'member', TRUE)
                 RETURNING id, firebase_uid, email, display_name, role,
-                          is_active, ARRAY[]::text[];
+                          is_active, ARRAY[]::text[], last_login_at;
                 """,
                 (firebase_uid, email, display_name),
             )
@@ -133,7 +135,8 @@ def update_member_access(
                 SELECT u.id, u.firebase_uid, u.email, u.display_name, u.role,
                        u.is_active,
                        COALESCE(array_agg(m.module_key ORDER BY m.module_key)
-                           FILTER (WHERE m.module_key IS NOT NULL), ARRAY[]::text[])
+                           FILTER (WHERE m.module_key IS NOT NULL), ARRAY[]::text[]),
+                       u.last_login_at
                 FROM public.remihub_users AS u
                 LEFT JOIN public.remihub_user_modules AS m ON m.user_id = u.id
                 WHERE u.id = %s

@@ -1,0 +1,173 @@
+import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
+
+import { enrollMember, listEnrolledUsers, updateMemberAccess } from "./api/usersApi";
+import type { EnrolledUser } from "./api/usersApi";
+import { accountStatusLabel, grantOptions, lastLoginLabel, replacementGrants } from "./userManagementPresentation";
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "The request could not be completed.";
+}
+
+function MemberEditor({ user, onSaved }: { user: EnrolledUser; onSaved: (user: EnrolledUser) => void }) {
+  const [active, setActive] = useState(user.is_active);
+  const [grants, setGrants] = useState<string[]>(user.modules);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const options = grantOptions(user.modules);
+  const changed = active !== user.is_active ||
+    JSON.stringify(replacementGrants(grants)) !== JSON.stringify(replacementGrants(user.modules));
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const updated = await updateMemberAccess(user.id, active, replacementGrants(grants));
+      onSaved(updated);
+      setGrants(updated.modules);
+      setActive(updated.is_active);
+      setMessage("Access saved.");
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="mt-4 border-t border-slate-200 pt-4">
+      <label className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+        <input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} />
+        Active account
+      </label>
+      <fieldset className="mt-5">
+        <legend className="text-sm font-bold text-slate-800">Private module grants</legend>
+        <p className="mt-1 text-sm text-slate-600">Saving replaces this member’s complete grant set. Clear every box to revoke all grants.</p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {options.map(({ key, label }) => (
+            <label key={key} className="flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+              <input
+                type="checkbox"
+                checked={grants.includes(key)}
+                onChange={(event) => setGrants((current) => event.target.checked
+                  ? replacementGrants([...current, key])
+                  : current.filter((grant) => grant !== key))}
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
+      {message && <p role="status" className="mt-3 text-sm text-emerald-700">{message}</p>}
+      <button type="submit" disabled={!changed || saving} className="mt-4 rounded-md bg-slate-950 px-4 py-2 text-sm font-bold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-400">
+        {saving ? "Saving…" : "Save access"}
+      </button>
+    </form>
+  );
+}
+
+export default function UserManagementScreen() {
+  const [users, setUsers] = useState<EnrolledUser[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [firebaseUid, setFirebaseUid] = useState("");
+  const [email, setEmail] = useState("");
+  const [enrolling, setEnrolling] = useState(false);
+  const [enrollError, setEnrollError] = useState<string | null>(null);
+  const [enrollMessage, setEnrollMessage] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      setUsers(await listEnrolledUsers());
+    } catch (caught) {
+      setLoadError(errorMessage(caught));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function submitEnrollment(event: FormEvent) {
+    event.preventDefault();
+    setEnrolling(true);
+    setEnrollError(null);
+    setEnrollMessage(null);
+    try {
+      const user = await enrollMember(firebaseUid.trim(), email.trim().toLowerCase());
+      setUsers((current) => [...current, user].sort((a, b) => a.email.localeCompare(b.email)));
+      setFirebaseUid("");
+      setEmail("");
+      setEnrollMessage(`${user.email} enrolled with no module grants.`);
+    } catch (caught) {
+      setEnrollError(errorMessage(caught));
+    } finally {
+      setEnrolling(false);
+    }
+  }
+
+  function replaceUser(updated: EnrolledUser) {
+    setUsers((current) => current.map((user) => user.id === updated.id ? updated : user));
+  }
+
+  return (
+    <main className="mx-auto max-w-7xl px-4 py-8 text-slate-950">
+      <h1 className="text-3xl font-black">User Management</h1>
+      <p className="mt-2 max-w-3xl text-sm text-slate-600">Manage enrolled RemiHub members and private module access. Administrators have implicit access and cannot be changed here.</p>
+
+      <section aria-labelledby="enroll-heading" className="mt-6 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+        <h2 id="enroll-heading" className="text-xl font-bold">Enroll an existing Firebase identity</h2>
+        <p className="mt-1 text-sm text-slate-600">Enter the existing Firebase UID and email. Enrollment creates an active member with no module grants; it does not create or invite a Firebase account.</p>
+        <form onSubmit={submitEnrollment} className="mt-4 grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
+          <label className="block text-sm font-semibold">Firebase UID
+            <input className="input mt-1" value={firebaseUid} onChange={(event) => setFirebaseUid(event.target.value)} maxLength={256} required />
+          </label>
+          <label className="block text-sm font-semibold">Email
+            <input className="input mt-1" type="email" value={email} onChange={(event) => setEmail(event.target.value)} maxLength={320} required />
+          </label>
+          <button type="submit" disabled={enrolling} className="button disabled:cursor-not-allowed disabled:bg-slate-400">{enrolling ? "Enrolling…" : "Enroll member"}</button>
+        </form>
+        {enrollError && <p role="alert" className="mt-3 text-sm text-red-700">{enrollError}</p>}
+        {enrollMessage && <p role="status" className="mt-3 text-sm text-emerald-700">{enrollMessage}</p>}
+      </section>
+
+      <section aria-labelledby="users-heading" className="mt-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="users-heading" className="text-xl font-bold">Enrolled users</h2>
+          <button type="button" onClick={() => void load()} disabled={loading} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-semibold disabled:opacity-50">Refresh</button>
+        </div>
+        {loading && <p role="status" className="mt-3 text-sm">Loading users…</p>}
+        {loadError && <p role="alert" className="mt-3 text-sm text-red-700">{loadError}</p>}
+        {!loading && !loadError && users.length === 0 && <p className="mt-3 text-sm">No enrolled users.</p>}
+        <div className="mt-3 space-y-4">
+          {users.map((user) => (
+            <article key={user.id} className="min-w-0 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="break-words text-lg font-bold">{user.display_name || user.email}</h3>
+                  <p className="break-all text-sm text-slate-600">{user.email}</p>
+                  <p className="mt-1 break-all text-xs text-slate-500">Firebase UID: {user.firebase_uid}</p>
+                </div>
+                <div className="flex flex-wrap gap-2 text-xs font-bold">
+                  <span className="rounded-full bg-slate-100 px-2 py-1">{user.role === "admin" ? "Administrator" : "Member"}</span>
+                  <span className={`rounded-full px-2 py-1 ${user.is_active ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"}`}>{accountStatusLabel(user.is_active)}</span>
+                </div>
+              </div>
+              <p className="mt-3 text-sm text-slate-600">Last login: {lastLoginLabel(user.last_login_at)}</p>
+              {user.role === "admin" ? (
+                <p className="mt-3 text-sm text-slate-600">Implicit access to every private module. Administrator access is managed outside this screen.</p>
+              ) : <MemberEditor key={`${user.id}:${user.is_active}:${user.modules.join(",")}`} user={user} onSaved={replaceUser} />}
+            </article>
+          ))}
+        </div>
+      </section>
+      <p className="mt-6 text-sm text-slate-600">Email and display name are read-only here. Administrators must change them through the existing Firebase administration process. RemiHub synchronizes them from the verified Firebase identity on the user’s next authenticated request.</p>
+    </main>
+  );
+}

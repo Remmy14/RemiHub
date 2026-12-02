@@ -10,6 +10,7 @@ import FinanceScreen from "./FinanceScreen";
 import HealthScreen from "./HealthScreen";
 import RaceScreen from "./RaceScreen";
 import RhStorageStatusScreen from "./RhStorageStatusScreen";
+import UserManagementScreen from "./UserManagementScreen";
 
 type ModuleEntry = {
   name: string;
@@ -85,6 +86,14 @@ const modules: ModuleEntry[] = [
     href: "/health",
     icon: "/module-icons/health.svg",
     status: "Authenticated",
+    adminOnly: true,
+  },
+  {
+    name: "User Management",
+    description: "Enroll members and manage private module access.",
+    href: "/portal/users",
+    icon: "/module-icons/user-management.svg",
+    status: "Administrator",
     adminOnly: true,
   },
 ];
@@ -308,16 +317,35 @@ function PrivateApp() {
             ? modules.find((module) => module.name === "Agent")
             : path.startsWith("/health")
               ? modules.find((module) => module.name === "Health")
+            : path === "/portal/users" || path.startsWith("/portal/users/")
+              ? modules.find((module) => module.name === "User Management")
               : undefined;
 
   if (requestedModule && !canAccessModule(user, requestedModule)) {
-    return <PortalHome />;
+    return (
+      <PortalLayout>
+        <main className="mx-auto max-w-7xl px-4 py-8">
+          <h1 className="text-2xl font-black">Access denied</h1>
+          <p className="mt-2 text-sm text-slate-600">
+            This account cannot access {requestedModule.name}.
+          </p>
+        </main>
+      </PortalLayout>
+    );
   }
 
   if (path === "/portal/downloads" || path.startsWith("/portal/downloads/")) {
     return (
       <PortalLayout>
         <DownloadsScreen />
+      </PortalLayout>
+    );
+  }
+
+  if (path === "/portal/users" || path.startsWith("/portal/users/")) {
+    return (
+      <PortalLayout>
+        <UserManagementScreen />
       </PortalLayout>
     );
   }

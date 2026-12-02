@@ -15,7 +15,7 @@ class UserAccessServiceTests(unittest.TestCase):
     def test_empty_module_set_revokes_every_existing_grant(self):
         self.cursor.fetchone.side_effect = [
             ("member",),
-            ("f6be0d30-fd4c-4984-9ef1-3634bf9fb8fe", "firebase-1", "m@example.com", "Member", "member", True, []),
+            ("f6be0d30-fd4c-4984-9ef1-3634bf9fb8fe", "firebase-1", "m@example.com", "Member", "member", True, [], None),
         ]
 
         result = update_member_access(
@@ -37,7 +37,7 @@ class UserAccessServiceTests(unittest.TestCase):
     def test_update_replaces_grants_and_can_disable_member(self):
         self.cursor.fetchone.side_effect = [
             ("member",),
-            ("f6be0d30-fd4c-4984-9ef1-3634bf9fb8fe", "firebase-1", "m@example.com", "Member", "member", False, ["fitness"]),
+            ("f6be0d30-fd4c-4984-9ef1-3634bf9fb8fe", "firebase-1", "m@example.com", "Member", "member", False, ["fitness"], None),
         ]
 
         result = update_member_access(
