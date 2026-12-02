@@ -15,7 +15,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
 # Local Imports
-from backend.database.database import get_db_conn, put_db_conn
+from backend.database.database import PoolAcquisitionTimeout, get_db_conn, put_db_conn
 from backend.notifications.notifications import insert_notification, Notification
 from backend.core.runtime_paths import ensure_log_directory
 
@@ -164,7 +164,13 @@ def run_monitor():
             continue
 
         # Have we already scraped today?
-        if already_checked_today():
+        try:
+            checked_today = already_checked_today()
+        except PoolAcquisitionTimeout:
+            logger.warning('Database connection unavailable; retrying on the next cycle')
+            time.sleep(60)
+            continue
+        if checked_today:
             time.sleep(1800)
             continue
 

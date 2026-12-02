@@ -48,6 +48,51 @@ class WorkerRecoveryTests(unittest.TestCase):
         self.db.put_db_conn.assert_called_once_with(conn)
         self.assertEqual(sleep.call_args_list, [call(10), call(10)])
 
+    def test_jury_worker_retries_check_on_next_cycle(self):
+        names = ('selenium', 'selenium.webdriver', 'selenium.webdriver.chrome',
+                 'selenium.webdriver.chrome.options', 'selenium.webdriver.chrome.service',
+                 'selenium.webdriver.common', 'selenium.webdriver.common.by',
+                 'selenium.webdriver.support', 'selenium.webdriver.support.ui',
+                 'selenium.webdriver.support.expected_conditions',
+                 'backend.notifications.notifications')
+        modules = {name: types.ModuleType(name) for name in names}
+        for name, attribute in (('selenium.webdriver.chrome.options', 'Options'),
+                                ('selenium.webdriver.chrome.service', 'Service'),
+                                ('selenium.webdriver.common.by', 'By'),
+                                ('selenium.webdriver.support.ui', 'WebDriverWait'),
+                                ('backend.notifications.notifications', 'Notification'),
+                                ('backend.notifications.notifications', 'insert_notification')):
+            setattr(modules[name], attribute, MagicMock())
+        modules['selenium'].webdriver = modules['selenium.webdriver']
+        modules['selenium.webdriver.support'].expected_conditions = modules['selenium.webdriver.support.expected_conditions']
+        with tempfile.TemporaryDirectory() as directory, \
+             patch('backend.core.runtime_paths.ensure_log_directory', return_value=Path(directory)):
+            worker = load_worker('jury_watch', self.db, modules)
+            conn = MagicMock()
+            self.db.get_db_conn.side_effect = [PoolTimeout(), conn]
+            conn.cursor.return_value.__enter__.return_value.fetchone.return_value = None
+            with patch.object(worker, 'SCRAPE_DATE_START', worker.date(2025, 8, 1)), \
+                 patch.object(worker, 'SCRAPE_DATE_END', worker.date(2025, 8, 14)), \
+                 patch.object(worker, 'date') as today, \
+                 patch.object(worker, 'datetime') as now, \
+                 patch.object(worker, 'check_jury_status_and_notify') as check, \
+                 patch.object(worker.time, 'sleep', side_effect=[None, KeyboardInterrupt]) as sleep:
+                today.today.return_value = worker.SCRAPE_DATE_START
+                # Use real datetime values for comparisons and window construction.
+                from datetime import datetime
+                now.side_effect = datetime
+                now.now.return_value = datetime(2025, 8, 1, 15, 40)
+                with self.assertRaises(KeyboardInterrupt):
+                    worker.run_monitor()
+            self.assertEqual(self.db.get_db_conn.call_count, 2)
+            conn.commit.assert_called_once_with()
+            self.db.put_db_conn.assert_called_once_with(conn)
+            check.assert_called_once_with()
+            self.assertEqual(sleep.call_args_list, [call(60), call(60)])
+            for handler in list(worker.logger.handlers):
+                handler.close()
+                worker.logger.removeHandler(handler)
+
     def test_speed_worker_recovers_on_next_scheduled_cycle(self):
         with tempfile.TemporaryDirectory() as directory, \
              patch('backend.core.runtime_paths.ensure_log_directory', return_value=Path(directory)):
