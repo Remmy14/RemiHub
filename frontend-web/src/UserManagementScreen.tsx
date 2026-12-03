@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, KeyboardEvent } from "react";
 
 import { enrollMember, listEnrolledUsers, updateMemberAccess } from "./api/usersApi";
 import type { EnrolledUser } from "./api/usersApi";
@@ -10,6 +10,12 @@ import { accountStatusLabel, grantOptions, lastLoginLabel, replacementGrants } f
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "The request could not be completed.";
 }
+
+type SettingsTab = "portal" | "users";
+const settingsTabs: Array<{ id: SettingsTab; label: string }> = [
+  { id: "portal", label: "Portal" },
+  { id: "users", label: "User Management" },
+];
 
 function LandingPageSettingsSection() {
   const [saved, setSaved] = useState<LandingPageSettings | null>(null);
@@ -178,7 +184,8 @@ function UserCard({ user, onSaved }: { user: EnrolledUser; onSaved: (user: Enrol
   );
 }
 
-export default function UserManagementScreen() {
+export default function UserManagementScreen({ initialTab = "portal" }: { initialTab?: SettingsTab }) {
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [users, setUsers] = useState<EnrolledUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -224,12 +231,40 @@ export default function UserManagementScreen() {
     setUsers((current) => current.map((user) => user.id === updated.id ? updated : user));
   }
 
+  function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    const current = settingsTabs.findIndex((tab) => tab.id === activeTab);
+    const next = event.key === "ArrowRight" ? (current + 1) % settingsTabs.length :
+      event.key === "ArrowLeft" ? (current + settingsTabs.length - 1) % settingsTabs.length :
+        event.key === "Home" ? 0 : event.key === "End" ? settingsTabs.length - 1 : null;
+    if (next === null) return;
+    event.preventDefault();
+    const tab = settingsTabs[next];
+    setActiveTab(tab.id);
+    document.getElementById(`settings-tab-${tab.id}`)?.focus();
+  }
+
   return (
     <main className="mx-auto max-w-7xl px-4 py-8 text-slate-950">
-      <h1 className="text-3xl font-black">User Management</h1>
-      <p className="mt-2 max-w-3xl text-sm text-slate-600">Manage enrolled RemiHub members and private module access. Administrators have implicit access and cannot be changed here.</p>
+      <h1 className="text-3xl font-black">Settings</h1>
+      <p className="mt-2 max-w-3xl text-sm text-slate-600">Manage portal settings and enrolled members.</p>
 
-      <LandingPageSettingsSection />
+      <div role="tablist" aria-label="Settings sections" className="mt-6 flex flex-wrap gap-2 border-b border-slate-300">
+        {settingsTabs.map((tab) => (
+          <button key={tab.id} id={`settings-tab-${tab.id}`} type="button" role="tab"
+            aria-controls={`settings-panel-${tab.id}`} aria-selected={activeTab === tab.id}
+            tabIndex={activeTab === tab.id ? 0 : -1} onClick={() => setActiveTab(tab.id)} onKeyDown={onTabKeyDown}
+            className={`rounded-t-md px-4 py-2 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 ${activeTab === tab.id ? "border-b-2 border-blue-600 bg-white text-blue-800" : "text-slate-600 hover:bg-slate-200"}`}>
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      <div id="settings-panel-portal" role="tabpanel" aria-labelledby="settings-tab-portal" hidden={activeTab !== "portal"} tabIndex={0}>
+        <LandingPageSettingsSection />
+      </div>
+
+      <div id="settings-panel-users" role="tabpanel" aria-labelledby="settings-tab-users" hidden={activeTab !== "users"} tabIndex={0}>
+      <p className="mt-6 max-w-3xl text-sm text-slate-600">Manage enrolled RemiHub members and private module access. Administrators have implicit access and cannot be changed here.</p>
 
       <section aria-labelledby="enroll-heading" className="mt-6 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
         <h2 id="enroll-heading" className="text-xl font-bold">Enroll an existing Firebase identity</h2>
@@ -260,6 +295,7 @@ export default function UserManagementScreen() {
         </div>
       </section>
       <p className="mt-6 text-sm text-slate-600">Email and display name are read-only here. Administrators must change them through the existing Firebase administration process. RemiHub synchronizes them from the verified Firebase identity on the user’s next authenticated request.</p>
+      </div>
     </main>
   );
 }

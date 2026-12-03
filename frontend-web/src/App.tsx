@@ -112,9 +112,9 @@ const modules: ModuleEntry[] = [
   },
   {
     id: "user_management",
-    name: "User Management",
-    description: "Enroll members and manage private module access.",
-    href: "/portal/users",
+    name: "Settings",
+    description: "Manage portal settings, members, and private module access.",
+    href: "/portal/settings",
     icon: "/module-icons/user-management.svg",
     status: "Administrator",
     adminOnly: true,
@@ -532,8 +532,9 @@ function PrivateApp() {
             ? modules.find((module) => module.name === "Agent")
             : path.startsWith("/health")
               ? modules.find((module) => module.name === "Health")
-            : path === "/portal/users" || path.startsWith("/portal/users/")
-              ? modules.find((module) => module.name === "User Management")
+            : path === "/portal/settings" || path.startsWith("/portal/settings/") ||
+              path === "/portal/users" || path.startsWith("/portal/users/")
+              ? modules.find((module) => module.id === "user_management")
               : undefined;
 
   if (requestedModule && !canAccessModule(user, requestedModule)) {
@@ -557,10 +558,11 @@ function PrivateApp() {
     );
   }
 
-  if (path === "/portal/users" || path.startsWith("/portal/users/")) {
+  if (path === "/portal/settings" || path.startsWith("/portal/settings/") ||
+      path === "/portal/users" || path.startsWith("/portal/users/")) {
     return (
       <PortalLayout>
-        <UserManagementScreen />
+        <UserManagementScreen initialTab={path === "/portal/users" || path.startsWith("/portal/users/") ? "users" : "portal"} />
       </PortalLayout>
     );
   }
