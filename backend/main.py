@@ -25,7 +25,7 @@ from backend.core.auth import (
 )
 from backend.database.database import get_db_conn, put_db_conn
 from backend.routers import (
-        agent,
+        agent_proxy,
         app_update,
         auth,
         auto_logins,
@@ -140,9 +140,9 @@ app = FastAPI(lifespan=lifespan)
 # testable while the rest of the API is temporarily in transition mode.
 app.include_router(auth.router)
 
-# Agent operations are always strict and administrator-only, even while legacy
-# RemiHub routes remain in transition mode.
-app.include_router(agent.router)
+# The Agent implementation runs independently; this authenticated proxy
+# preserves the portal API contract while enforcing admin access here.
+app.include_router(agent_proxy.router)
 
 # Infrastructure health is always strict and administrator-only. Register it
 # before the web Health SPA fallback so /health/services remains an API route.
