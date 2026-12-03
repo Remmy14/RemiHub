@@ -64,13 +64,6 @@ async def _forward(request: Request, path: str, principal: AuthenticatedPrincipa
                     headers=response_headers)
 
 
-@router.api_route("/agent", methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-                  include_in_schema=False)
-async def proxy_agent_root(request: Request,
-                           principal: AuthenticatedPrincipal = Depends(require_admin_principal)):
-    return await _forward(request, "", principal)
-
-
 @router.api_route("/agent/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                   include_in_schema=False)
 async def proxy_agent(path: str, request: Request,

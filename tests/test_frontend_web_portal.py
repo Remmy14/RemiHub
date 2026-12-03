@@ -834,35 +834,37 @@ class FrontendWebPortalTests(unittest.TestCase):
         self.assertNotIn("review-stage", agent_api_source)
         self.assertNotIn("review_stage", agent_api_source)
 
-    def test_agent_backend_router_remains_admin_only(self):
-        router_source = (
+    def test_agent_requests_enter_through_remihub_admin_proxy(self):
+        proxy_source = (
             Path(__file__).resolve().parents[1]
             / "backend"
             / "routers"
-            / "agent.py"
+            / "agent_proxy.py"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("require_admin_principal", router_source)
-        self.assertIn("dependencies=[Depends(require_admin_principal)]", router_source)
-        self.assertNotIn("get_current_principal", router_source)
+        self.assertIn("Depends(require_admin_principal)", proxy_source)
+        self.assertIn("headers.update(_signed_headers(request, principal, body))", proxy_source)
+        self.assertIn('"authorization"', proxy_source)
+        self.assertNotIn("include_router(agent.router)", proxy_source)
 
-    def test_race_public_exception_is_not_broadened_for_agent(self):
+    def test_agent_proxy_and_public_race_router_stay_outside_module_protection(self):
         main_source = (
             Path(__file__).resolve().parents[1]
             / "backend"
             / "main.py"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("app.include_router(agent.router)", main_source)
+        self.assertIn("agent_proxy,", main_source)
+        self.assertIn("app.include_router(agent_proxy.router)", main_source)
         self.assertIn("app.include_router(race.router)", main_source)
-        self.assertIn("protected_routers = [", main_source)
+        self.assertIn("module_protected_routers = [", main_source)
         self.assertLess(
-            main_source.index("app.include_router(agent.router)"),
-            main_source.index("protected_routers = ["),
+            main_source.index("app.include_router(agent_proxy.router)"),
+            main_source.index("module_protected_routers = ["),
         )
         self.assertLess(
             main_source.index("app.include_router(race.router)"),
-            main_source.index("protected_routers = ["),
+            main_source.index("module_protected_routers = ["),
         )
 
 

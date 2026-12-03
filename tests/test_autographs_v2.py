@@ -31,7 +31,6 @@ from backend.routers import autographs as router
 from backend.services import autograph_service as service
 from backend.scripts.autographs_v2_backfill import BACKFILL_SQL, run as run_backfill
 from backend.scripts.verify_autographs_v2 import audit
-from backend.core.agent_deployment import GitBackendDeploymentManager
 
 HELMET = UUID("11111111-1111-4111-8111-111111111111")
 DRIVER = UUID("22222222-2222-4222-8222-222222222222")
@@ -58,9 +57,6 @@ class AutographV2Tests(unittest.TestCase):
         root = Path("backend/database/migrations")
         up = root / "0024_autographs_v2.up.sql"
         down = root / "0024_autographs_v2.down.sql"
-        GitBackendDeploymentManager._validate_migration_sql(up, direction="up")
-        GitBackendDeploymentManager._validate_migration_sql(down, direction="down")
-        GitBackendDeploymentManager._validate_migration_pair(up, down)
         sql = up.read_text()
         self.assertIn("ADD COLUMN helmet_id uuid", sql)
         self.assertIn("ADD COLUMN driver_id uuid", sql)

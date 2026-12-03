@@ -4,8 +4,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from backend.core.agent_deployment import GitBackendDeploymentManager, AgentDeploymentError
-from backend.core.agent_deployment import _expected_migration_history
 from backend.database.migration_runner import (
     MIGRATIONS_DIR,
     _acquire_lock,
@@ -18,9 +16,6 @@ from backend.database.migration_runner import (
 HISTORICAL_MIGRATIONS = [
     ("0001", "auth_foundation"),
     ("0002", "remove_uv_alert_prototype"),
-    ("0003", "agent_workflow_foundation"),
-    ("0004", "agent_worker_leases"),
-    ("0005", "agent_repository_scope"),
     ("0006", "weightlifting_foundation"),
     ("0007", "service_health_current_snapshot"),
     ("0008", "mead_foundation"),
@@ -37,33 +32,10 @@ HISTORICAL_MIGRATIONS = [
 
 
 class MigrationDiscoveryTests(unittest.TestCase):
-    def test_finance_connection_verification_migration_passes_deployment_policy(self):
-        up = MIGRATIONS_DIR / "0026_finance_connection_verification.up.sql"
-        down = MIGRATIONS_DIR / "0026_finance_connection_verification.down.sql"
-        GitBackendDeploymentManager._validate_migration_sql(up, direction="up")
-        GitBackendDeploymentManager._validate_migration_sql(down, direction="down")
-        GitBackendDeploymentManager._validate_migration_pair(up, down)
 
-    def test_adventures_migration_passes_deployment_policy(self):
-        up = MIGRATIONS_DIR / "0023_adventures_foundation.up.sql"
-        down = MIGRATIONS_DIR / "0023_adventures_foundation.down.sql"
-        GitBackendDeploymentManager._validate_migration_sql(up, direction="up")
-        GitBackendDeploymentManager._validate_migration_sql(down, direction="down")
-        GitBackendDeploymentManager._validate_migration_pair(up, down)
-
-    def test_plex_jdownloader_tracking_migration_passes_deployment_policy(self):
-        up = MIGRATIONS_DIR / "0017_plex_jdownloader_tracking.up.sql"
-        down = MIGRATIONS_DIR / "0017_plex_jdownloader_tracking.down.sql"
-        GitBackendDeploymentManager._validate_migration_sql(up, direction="up")
-        GitBackendDeploymentManager._validate_migration_sql(down, direction="down")
-        GitBackendDeploymentManager._validate_migration_pair(up, down)
-
-    def test_manual_finance_migration_passes_deployment_policy(self):
+    def test_manual_finance_migration_schema_is_preserved(self):
         up = MIGRATIONS_DIR / "0016_finance_manual_accounts.up.sql"
         down = MIGRATIONS_DIR / "0016_finance_manual_accounts.down.sql"
-        GitBackendDeploymentManager._validate_migration_sql(up, direction="up")
-        GitBackendDeploymentManager._validate_migration_sql(down, direction="down")
-        GitBackendDeploymentManager._validate_migration_pair(up, down)
         sql = up.read_text(encoding="utf-8")
         self.assertIn("CREATE UNIQUE INDEX finance_manual_active_name_uidx", sql)
         self.assertIn("CREATE UNIQUE INDEX finance_manual_valuation_key_uidx", sql)
@@ -94,154 +66,9 @@ class MigrationDiscoveryTests(unittest.TestCase):
                 self.assertTrue(migration.down_path.is_file())
         self.assertLess([migration.version for migration in migrations].index("0025"),
                         [migration.version for migration in migrations].index("0026"))
-        rollback_sql = (MIGRATIONS_DIR / "0021_agent_codex_usage.down.sql").read_text(encoding="utf-8")
-        self.assertIn("DROP TABLE IF EXISTS agent.codex_quota_snapshots", rollback_sql)
-        self.assertIn("DROP TABLE IF EXISTS agent.codex_stage_configuration", rollback_sql)
-        self.assertIn("DROP TABLE IF EXISTS agent.codex_execution_usage", rollback_sql)
-        # 0020 replaces workflow constraints and grants worker capabilities. It
-        # requires RemiHub's separately approved schema rollout, never the app's
-        # restricted automatic migration executor.
-        review_migration = next(migration for migration in migrations if migration.version == "0020")
-        with self.assertRaises(AgentDeploymentError):
-            GitBackendDeploymentManager._validate_migration_sql(review_migration.up_path, direction="up")
-        with self.assertRaises(AgentDeploymentError):
-            GitBackendDeploymentManager._validate_migration_sql(review_migration.down_path, direction="down")
-        # The conservative pair checker also rejects the schema-qualified index
-        # drop. Operator-managed SQL remains outside automatic rollback.
-        with self.assertRaises(AgentDeploymentError):
-            GitBackendDeploymentManager._validate_migration_pair(review_migration.up_path, review_migration.down_path)
 
-    def test_codex_usage_migration_passes_trusted_sql_policy(self):
-        up = MIGRATIONS_DIR / "0021_agent_codex_usage.up.sql"
-        down = MIGRATIONS_DIR / "0021_agent_codex_usage.down.sql"
-        GitBackendDeploymentManager._validate_migration_sql(up, direction="up")
-        GitBackendDeploymentManager._validate_migration_sql(down, direction="down")
-        GitBackendDeploymentManager._validate_migration_pair(up, down)
-        schema = up.read_text(encoding="utf-8")
-        self.assertIn("CREATE TABLE agent.codex_execution_usage", schema)
-        self.assertIn("CREATE TABLE agent.codex_quota_snapshots", schema)
-        self.assertIn("CREATE TABLE agent.codex_stage_configuration", schema)
-        self.assertIn("CREATE INDEX codex_execution_usage_period_idx", schema)
 
-    def test_repository_candidate_history_contains_current_complete_identity(self):
-        history = _expected_migration_history(MIGRATIONS_DIR)
 
-        self.assertEqual(
-            [(item["version"], item["name"]) for item in history[:len(HISTORICAL_MIGRATIONS)]],
-            HISTORICAL_MIGRATIONS,
-        )
-        migrations = discover_migrations(MIGRATIONS_DIR)
-        self.assertEqual(
-            [(item["version"], item["name"], item["checksum"]) for item in history],
-            [(migration.version, migration.name, sha256_file(migration.up_path))
-             for migration in migrations],
-        )
-        self.assertTrue(all(len(item["checksum"]) == 64 for item in history))
-
-    def test_agent_migration_enforces_single_open_card_and_active_run(self):
-        migration = (
-            MIGRATIONS_DIR / "0003_agent_workflow_foundation.up.sql"
-        ).read_text(encoding="utf-8")
-
-        self.assertIn("CREATE SCHEMA agent", migration)
-        self.assertIn("CREATE UNIQUE INDEX agent_one_open_card_uidx", migration)
-        self.assertIn("CREATE UNIQUE INDEX agent_one_active_run_uidx", migration)
-        self.assertIn("GRANT USAGE ON SCHEMA agent", migration)
-
-    def test_agent_worker_migration_adds_lease_fencing_and_blocking(self):
-        migration = (
-            MIGRATIONS_DIR / "0004_agent_worker_leases.up.sql"
-        ).read_text(encoding="utf-8")
-
-        self.assertIn("ADD COLUMN lease_token uuid", migration)
-        self.assertIn("ADD COLUMN attempt_count integer", migration)
-        self.assertIn("agent_runs_lease_state_check", migration)
-        self.assertIn("agent_cards_blocked_state_check", migration)
-        self.assertIn("WHERE status IN ('queued', 'blocked')", migration)
-
-    def test_repository_scope_migration_passes_deployment_policy(self):
-        up = MIGRATIONS_DIR / "0005_agent_repository_scope.up.sql"
-        down = MIGRATIONS_DIR / "0005_agent_repository_scope.down.sql"
-
-        GitBackendDeploymentManager._validate_migration_sql(
-            up,
-            direction="up",
-        )
-        GitBackendDeploymentManager._validate_migration_sql(
-            down,
-            direction="down",
-        )
-        GitBackendDeploymentManager._validate_migration_pair(up, down)
-
-    def test_weightlifting_migration_passes_deployment_policy(self):
-        up = MIGRATIONS_DIR / "0006_weightlifting_foundation.up.sql"
-        down = MIGRATIONS_DIR / "0006_weightlifting_foundation.down.sql"
-
-        GitBackendDeploymentManager._validate_migration_sql(
-            up,
-            direction="up",
-        )
-        GitBackendDeploymentManager._validate_migration_sql(
-            down,
-            direction="down",
-        )
-        GitBackendDeploymentManager._validate_migration_pair(up, down)
-
-    def test_service_health_current_snapshot_migration_passes_deployment_policy(self):
-        up = MIGRATIONS_DIR / "0007_service_health_current_snapshot.up.sql"
-        down = MIGRATIONS_DIR / "0007_service_health_current_snapshot.down.sql"
-
-        GitBackendDeploymentManager._validate_migration_sql(
-            up,
-            direction="up",
-        )
-        GitBackendDeploymentManager._validate_migration_sql(
-            down,
-            direction="down",
-        )
-        GitBackendDeploymentManager._validate_migration_pair(up, down)
-
-    def test_mead_migration_passes_deployment_policy(self):
-        up = MIGRATIONS_DIR / "0008_mead_foundation.up.sql"
-        down = MIGRATIONS_DIR / "0008_mead_foundation.down.sql"
-
-        GitBackendDeploymentManager._validate_migration_sql(
-            up,
-            direction="up",
-        )
-        GitBackendDeploymentManager._validate_migration_sql(
-            down,
-            direction="down",
-        )
-        GitBackendDeploymentManager._validate_migration_pair(up, down)
-
-    def test_fitness_planning_v2_migration_passes_deployment_policy(self):
-        up = MIGRATIONS_DIR / "0010_fitness_planning_v2.up.sql"
-        down = MIGRATIONS_DIR / "0010_fitness_planning_v2.down.sql"
-
-        GitBackendDeploymentManager._validate_migration_sql(
-            up,
-            direction="up",
-        )
-        GitBackendDeploymentManager._validate_migration_sql(
-            down,
-            direction="down",
-        )
-        GitBackendDeploymentManager._validate_migration_pair(up, down)
-
-    def test_fitness_garmin_running_results_migration_passes_deployment_policy(self):
-        up = MIGRATIONS_DIR / "0011_fitness_garmin_running_results.up.sql"
-        down = MIGRATIONS_DIR / "0011_fitness_garmin_running_results.down.sql"
-
-        GitBackendDeploymentManager._validate_migration_sql(
-            up,
-            direction="up",
-        )
-        GitBackendDeploymentManager._validate_migration_sql(
-            down,
-            direction="down",
-        )
-        GitBackendDeploymentManager._validate_migration_pair(up, down)
 
     def test_fitness_garmin_migration_adds_partial_external_activity_uniqueness(self):
         up = (MIGRATIONS_DIR / "0011_fitness_garmin_running_results.up.sql").read_text(
@@ -254,19 +81,6 @@ class MigrationDiscoveryTests(unittest.TestCase):
         self.assertIn("fitness_running_results_external_activity_uidx", up)
         self.assertIn("WHERE external_provider IS NOT NULL", up)
 
-    def test_fitness_weight_tracking_migration_passes_deployment_policy(self):
-        up = MIGRATIONS_DIR / "0015_fitness_weight_tracking.up.sql"
-        down = MIGRATIONS_DIR / "0015_fitness_weight_tracking.down.sql"
-
-        GitBackendDeploymentManager._validate_migration_sql(
-            up,
-            direction="up",
-        )
-        GitBackendDeploymentManager._validate_migration_sql(
-            down,
-            direction="down",
-        )
-        GitBackendDeploymentManager._validate_migration_pair(up, down)
 
     def test_fitness_weight_tracking_migration_enforces_daily_uniqueness(self):
         up = (MIGRATIONS_DIR / "0015_fitness_weight_tracking.up.sql").read_text(

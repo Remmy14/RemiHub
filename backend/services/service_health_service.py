@@ -982,24 +982,17 @@ def _deployment_baseline_checks_from_observation(
 
 
 def _backend_deployment_is_active() -> bool:
-    conn = get_db_conn()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT 1
-                FROM agent.runs AS runs
-                JOIN agent.cards AS cards
-                  ON cards.id = runs.card_id
-                WHERE runs.phase = 'deployment'
-                  AND runs.status IN ('queued', 'claimed', 'running')
-                  AND cards.repository_scope IN ('backend', 'backend_and_android')
-                LIMIT 1;
-                """
-            )
-            return cur.fetchone() is not None
-    finally:
-        put_db_conn(conn)
+    """Read Agent deployment activity through the independent Agent API."""
+    import httpx
+    import os
+
+    base = os.environ.get("REMIHUB_AGENT_API_URL", "http://127.0.0.1:8002").rstrip("/")
+    response = httpx.get(f"{base}/health", timeout=httpx.Timeout(2.0, connect=0.5))
+    response.raise_for_status()
+    payload = response.json()
+    if payload.get("service") != "remihub-agent" or not isinstance(payload.get("deployment_active"), bool):
+        raise RuntimeError("Agent health response did not include deployment activity")
+    return payload["deployment_active"]
 
 
 def _first_mismatch_message(mismatches: list[HealthDependencyCheck]) -> str:
