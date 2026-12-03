@@ -127,6 +127,12 @@ function LoginScreen() {
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const isLandingPage = window.location.pathname === "/";
+  const visibility = document.getElementById("landing-page-settings")?.dataset;
+  const publicCards = isLandingPage ? modules.filter((module) =>
+    (module.id === "race_day" && visibility?.showRaceCenter !== "false") ||
+    (module.id === "race_draft" && visibility?.showRaceDraft !== "false"),
+  ) : [];
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -145,13 +151,19 @@ function LoginScreen() {
   };
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-100 px-4 py-8 text-slate-950">
-      <section className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+    <main className="min-h-screen bg-slate-100 px-4 py-10 text-slate-950 sm:py-16">
+      <div className="mx-auto max-w-5xl">
+        <header className="mb-8 text-center sm:mb-10">
+          <div className="text-sm font-bold uppercase tracking-wide text-blue-600">RemiHub</div>
+          <h1 className="mt-2 text-3xl font-black sm:text-4xl">Remillard Family Hub</h1>
+          <p className="mt-3 text-sm text-slate-600 sm:text-base">{publicCards.length > 0
+            ? "Welcome to the family hub. Explore the public race screens or sign in to your RemiHub account."
+            : "Welcome to the family hub. Sign in to your RemiHub account."}</p>
+        </header>
+        <div className={publicCards.length > 0 ? "grid items-start gap-5 md:grid-cols-2" : "mx-auto max-w-sm"}>
+      <section aria-labelledby="sign-in-heading" className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
         <div className="mb-6">
-          <div className="text-sm font-bold uppercase text-blue-600">
-            RemiHub
-          </div>
-          <h1 className="mt-1 text-2xl font-black">Sign in</h1>
+          <h2 id="sign-in-heading" className="text-2xl font-black">Sign in</h2>
           <p className="mt-2 text-sm text-slate-600">
             Use your RemiHub Firebase account to access private portal modules.
           </p>
@@ -199,6 +211,22 @@ function LoginScreen() {
           </button>
         </form>
       </section>
+          {publicCards.length > 0 && (
+            <section aria-label="Public race screens" className="grid gap-5">
+              {publicCards.map((module) => (
+                <a className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm transition hover:border-blue-300 hover:shadow focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" href={module.href} key={module.id}>
+                  <div className="flex items-center gap-3">
+                    <img alt="" className="h-10 w-10 rounded-lg" height="40" src={module.icon} width="40" />
+                    <h2 className="text-xl font-black">{module.id === "race_day" ? "Race Center" : "Race Draft"}</h2>
+                  </div>
+                  <p className="mt-3 text-sm leading-6 text-slate-600">{module.description}</p>
+                  <span className="mt-4 inline-block text-sm font-bold text-blue-700">Open public screen →</span>
+                </a>
+              ))}
+            </section>
+          )}
+        </div>
+      </div>
     </main>
   );
 }

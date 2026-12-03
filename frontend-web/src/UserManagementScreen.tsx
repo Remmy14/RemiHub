@@ -3,10 +3,78 @@ import type { FormEvent } from "react";
 
 import { enrollMember, listEnrolledUsers, updateMemberAccess } from "./api/usersApi";
 import type { EnrolledUser } from "./api/usersApi";
+import { loadLandingPageSettings, saveLandingPageSettings } from "./api/landingPageSettingsApi";
+import type { LandingPageSettings } from "./api/landingPageSettingsApi";
 import { accountStatusLabel, grantOptions, lastLoginLabel, replacementGrants } from "./userManagementPresentation";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "The request could not be completed.";
+}
+
+function LandingPageSettingsSection() {
+  const [saved, setSaved] = useState<LandingPageSettings | null>(null);
+  const [draft, setDraft] = useState<LandingPageSettings | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void loadLandingPageSettings().then((settings) => {
+      if (active) { setSaved(settings); setDraft(settings); }
+    }).catch((caught: unknown) => {
+      if (active) setError(errorMessage(caught));
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (!draft || saving) return;
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const updated = await saveLandingPageSettings(draft);
+      setSaved(updated);
+      setDraft(updated);
+      setMessage("Landing page settings saved.");
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="landing-settings-heading" className="mt-6 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+      <h2 id="landing-settings-heading" className="text-xl font-bold">Landing Page Settings</h2>
+      <p className="mt-1 text-sm text-slate-600">Choose which public race links appear on the sign-in page. These settings do not change access to the screens.</p>
+      {loading && <p role="status" className="mt-4 text-sm">Loading settings…</p>}
+      {draft && (
+        <form onSubmit={save} className="mt-4">
+          <fieldset disabled={saving} className="space-y-3">
+            <label className="flex items-center gap-2 text-sm font-semibold">
+              <input type="checkbox" checked={draft.show_race_center} onChange={(event) => { setDraft({ ...draft, show_race_center: event.target.checked }); setMessage(null); }} />
+              Show Race Center on landing page
+            </label>
+            <label className="flex items-center gap-2 text-sm font-semibold">
+              <input type="checkbox" checked={draft.show_race_draft} onChange={(event) => { setDraft({ ...draft, show_race_draft: event.target.checked }); setMessage(null); }} />
+              Show Race Draft on landing page
+            </label>
+          </fieldset>
+          <button type="submit" disabled={saving || (saved?.show_race_center === draft.show_race_center && saved?.show_race_draft === draft.show_race_draft)} className="button mt-4 disabled:cursor-not-allowed disabled:bg-slate-400">
+            {saving ? "Saving…" : "Save settings"}
+          </button>
+        </form>
+      )}
+      {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
+      {message && <p role="status" className="mt-3 text-sm text-emerald-700">{message}</p>}
+    </section>
+  );
 }
 
 function UserCard({ user, onSaved }: { user: EnrolledUser; onSaved: (user: EnrolledUser) => void }) {
@@ -160,6 +228,8 @@ export default function UserManagementScreen() {
     <main className="mx-auto max-w-7xl px-4 py-8 text-slate-950">
       <h1 className="text-3xl font-black">User Management</h1>
       <p className="mt-2 max-w-3xl text-sm text-slate-600">Manage enrolled RemiHub members and private module access. Administrators have implicit access and cannot be changed here.</p>
+
+      <LandingPageSettingsSection />
 
       <section aria-labelledby="enroll-heading" className="mt-6 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
         <h2 id="enroll-heading" className="text-xl font-bold">Enroll an existing Firebase identity</h2>

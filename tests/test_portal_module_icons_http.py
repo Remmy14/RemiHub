@@ -1,6 +1,7 @@
 """Exercise the portal's built icon URLs through the application router."""
 
 import importlib
+import inspect
 import os
 from pathlib import Path
 import re
@@ -51,7 +52,7 @@ class PortalModuleIconsHttpTests(unittest.IsolatedAsyncioTestCase):
         cls.icons.mkdir(parents=True)
         (cls.dist / "assets").mkdir()
         (cls.dist / "index.html").write_text(
-            "<!doctype html><html><body>RemiHub Portal</body></html>",
+            "<!doctype html><html><head></head><body>RemiHub Portal</body></html>",
             encoding="utf-8",
         )
         (cls.dist / "assets" / "app.js").write_text(
@@ -146,19 +147,62 @@ class PortalModuleIconsHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 404)
         self.assertNotIn("text/html", response.headers.get("content-type", ""))
 
-    async def test_existing_web_routes_and_auth_boundary(self):
-        for url, media_type in (
-            ("/", "text/html"),
-            ("/portal", "text/html"),
-            ("/race/", "text/html"),
-            ("/assets/app.js", "text/javascript"),
-            ("/favicon.png", "image/png"),
-            ("/remihub-favicon.svg", "image/svg+xml"),
-        ):
-            with self.subTest(url=url):
-                response = await self.client.get(url)
+    async def test_root_supplies_each_saved_landing_visibility_on_refresh(self):
+        self.assertFalse(inspect.iscoroutinefunction(self.main.serve_portal_root))
+        for race_center in (True, False):
+            for race_draft in (True, False):
+                settings = {
+                    "show_race_center": race_center,
+                    "show_race_draft": race_draft,
+                }
+                with self.subTest(settings=settings), patch.object(
+                    self.main.landing_page_settings_service, "get_settings", return_value=settings
+                ):
+                    response = await self.client.get("/")
                 self.assertEqual(response.status_code, 200)
-                self.assertTrue(response.headers["content-type"].startswith(media_type))
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertIn(
+                    f'data-show-race-center="{str(race_center).lower()}"', response.text
+                )
+                self.assertIn(
+                    f'data-show-race-draft="{str(race_draft).lower()}"', response.text
+                )
+
+    async def test_root_keeps_login_shell_when_settings_read_fails(self):
+        with patch.object(self.main.landing_page_settings_service, "get_settings", side_effect=RuntimeError("offline")):
+            response = await self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("RemiHub Portal", response.text)
+        self.assertIn('data-show-race-center="true"', response.text)
+        self.assertIn('data-show-race-draft="true"', response.text)
+
+    async def test_landing_settings_routes_are_registered_and_require_auth(self):
+        with patch.dict(os.environ, {"REMIHUB_AUTH_MODE": "transition"}):
+            get_response = await self.client.get("/auth/landing-page-settings")
+            put_response = await self.client.put(
+                "/auth/landing-page-settings",
+                json={"show_race_center": False, "show_race_draft": True},
+            )
+        self.assertEqual(get_response.status_code, 401)
+        self.assertEqual(put_response.status_code, 401)
+
+    async def test_existing_web_routes_and_auth_boundary(self):
+        with patch.object(
+            self.main.landing_page_settings_service, "get_settings",
+            return_value=self.main.landing_page_settings_service.DEFAULT_SETTINGS,
+        ):
+            for url, media_type in (
+                ("/", "text/html"),
+                ("/portal", "text/html"),
+                ("/race/", "text/html"),
+                ("/assets/app.js", "text/javascript"),
+                ("/favicon.png", "image/png"),
+                ("/remihub-favicon.svg", "image/svg+xml"),
+            ):
+                with self.subTest(url=url):
+                    response = await self.client.get(url)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertTrue(response.headers["content-type"].startswith(media_type))
 
         with patch.dict(os.environ, {"REMIHUB_AUTH_MODE": "required"}):
             self.assertEqual((await self.client.get("/auth/me")).status_code, 401)

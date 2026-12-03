@@ -8,14 +8,14 @@ import threading
 
 # 3rd Party Imports
 from fastapi import Depends, FastAPI
-from fastapi.responses import Response
+from fastapi.responses import HTMLResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from starlette.staticfiles import StaticFiles
 
 # Local Imports
 from backend.services.race import race_service
-from backend.services import adventures_media, fitness_challenges_media
+from backend.services import adventures_media, fitness_challenges_media, landing_page_settings_service
 from backend.config import resolve_environment_file_path
 from backend.core.auth import (
     AuthMode,
@@ -28,6 +28,7 @@ from backend.routers import (
         agent_proxy,
         app_update,
         auth,
+        landing_page_settings,
         auto_logins,
         autographs,
         fieldwatch,
@@ -139,6 +140,7 @@ app = FastAPI(lifespan=lifespan)
 # Authentication verification has its own strict dependency so it remains
 # testable while the rest of the API is temporarily in transition mode.
 app.include_router(auth.router)
+app.include_router(landing_page_settings.router)
 
 # The Agent implementation runs independently; this authenticated proxy
 # preserves the portal API contract while enforcing admin access here.
@@ -230,8 +232,25 @@ def serve_web_index():
 
 # Serve React pages for public Race and private portal routes.
 @app.get("/", include_in_schema=False)
-async def serve_portal_root():
-    return serve_web_index()
+def serve_portal_root():
+    try:
+        settings = landing_page_settings_service.get_settings()
+    except Exception:
+        logger.exception("Unable to read landing page settings; using visible public links")
+        settings = landing_page_settings_service.DEFAULT_SETTINGS
+
+    # Only constant boolean values enter this tag. The rest of the built SPA
+    # remains unchanged and the administrator settings API stays private.
+    visibility = (
+        '<meta id="landing-page-settings" '
+        f'data-show-race-center="{str(settings["show_race_center"]).lower()}" '
+        f'data-show-race-draft="{str(settings["show_race_draft"]).lower()}" />'
+    )
+    page = (WEB_DIST_DIR / "index.html").read_text(encoding="utf-8")
+    return HTMLResponse(
+        page.replace("</head>", f"{visibility}</head>", 1),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/race/draft", include_in_schema=False)
