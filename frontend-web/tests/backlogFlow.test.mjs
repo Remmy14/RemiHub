@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  confirmBacklogDiscard, confirmBacklogPromotion, editorFromItem,
+  confirmBacklogDiscard, confirmBacklogPromotion, confirmNewBacklogDraft, editorFromItem,
   hasUnsavedBacklogChanges, promoteBacklogItem, saveBacklogEditor,
 } from "../src/backlogFlow.ts";
 
@@ -34,6 +34,27 @@ test("unsaved changes block navigation when discard is declined", () => {
   assert.equal(confirmBacklogDiscard(true, () => { prompts++; return false; }), false);
   assert.equal(prompts, 1);
   assert.equal(confirmBacklogDiscard(false, () => { throw Error("unexpected prompt"); }), true);
+});
+
+test("empty-state New Backlog Item cannot switch drafts during image validation", () => {
+  let currentDraft = { title: "Current draft", images: [] };
+  let prompts = 0;
+  const confirm = () => { prompts++; return true; };
+  const startNew = (checkingImages, busy) => {
+    if (confirmNewBacklogDraft(true, checkingImages, busy, confirm)) {
+      currentDraft = { title: "", images: [] };
+    }
+  };
+
+  startNew(true, false);
+  assert.equal(currentDraft.title, "Current draft");
+  assert.equal(prompts, 0);
+  startNew(false, true);
+  assert.equal(currentDraft.title, "Current draft");
+  assert.equal(prompts, 0);
+  startNew(false, false);
+  assert.equal(currentDraft.title, "");
+  assert.equal(prompts, 1);
 });
 
 test("promotion requires confirmation and opens exactly the returned card", async () => {

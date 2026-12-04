@@ -93,7 +93,7 @@ export async function apiRequest<T>(
   return data as T;
 }
 
-export async function authenticatedImageBlob(path: string): Promise<Blob> {
+export async function authenticatedImageBlob(path: string, errorMessage = "Unable to load challenge photo."): Promise<Blob> {
   const idToken = await getFirebaseIdToken();
   const response = await fetch(path, {
     headers: { Authorization: `Bearer ${idToken}` },
@@ -103,6 +103,6 @@ export async function authenticatedImageBlob(path: string): Promise<Blob> {
     markAuthenticationExpired("Your RemiHub session expired. Sign in again.");
     throw new ApiAuthenticationError("Your RemiHub session expired. Sign in again.");
   }
-  if (!response.ok) throw new ApiHttpError("Unable to load challenge photo.", response.status);
+  if (!response.ok) throw new ApiHttpError(errorMessage, response.status);
   return response.blob();
 }

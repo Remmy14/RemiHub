@@ -7,10 +7,13 @@ import {
 import type { BacklogItem, BacklogOrder, BacklogPriority } from "./api/agentApi";
 import { focusBacklogEditButton, focusBacklogHandle, keyboardMove, moveItem } from "./backlogOrder";
 import {
-  confirmBacklogDiscard, confirmBacklogPromotion, editorFromItem,
+  confirmBacklogDiscard, confirmBacklogPromotion, confirmNewBacklogDraft, editorFromItem,
   hasUnsavedBacklogChanges, promoteBacklogItem, saveBacklogEditor,
 } from "./backlogFlow";
 import type { BacklogEditor } from "./backlogFlow";
+import { AgentImagePicker, AgentSavedImages } from "./AgentImages";
+import { backlogImageSaveOptions, canChangeImageContext } from "./agentImageFlow";
+import type { BacklogImageMode } from "./agentImageFlow";
 
 const emptyEditor: BacklogEditor = { title: "", prompt: "", priority: "Medium" };
 
@@ -34,6 +37,9 @@ export default function AgentBacklog({ onOpenCard, onDirtyChange }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [focusAfterSaveId, setFocusAfterSaveId] = useState<string | null>(null);
+  const [images, setImages] = useState<File[]>([]);
+  const [checkingImages, setCheckingImages] = useState(false);
+  const [imageMode, setImageMode] = useState<BacklogImageMode>("preserve");
 
   useLayoutEffect(() => {
     if (!focusAfterSaveId || busy) return;
@@ -41,7 +47,14 @@ export default function AgentBacklog({ onOpenCard, onDirtyChange }: {
     setFocusAfterSaveId(null);
   }, [focusAfterSaveId, busy]);
 
-  const dirty = hasUnsavedBacklogChanges(editor, savedEditor);
+  const dirty = hasUnsavedBacklogChanges(editor, savedEditor) || images.length > 0 || imageMode !== "preserve" || checkingImages;
+  const resetImages = () => { setImages([]); setImageMode("preserve"); };
+  const beginNewDraft = () => {
+    if (!confirmNewBacklogDraft(dirty, checkingImages, busy, window.confirm)) return;
+    resetImages();
+    setEditor({ ...emptyEditor });
+    setSavedEditor({ ...emptyEditor });
+  };
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -134,21 +147,24 @@ export default function AgentBacklog({ onOpenCard, onDirtyChange }: {
   };
 
   const closeEditor = () => {
+    if (checkingImages) return;
     if (!confirmBacklogDiscard(dirty, window.confirm)) return;
     const editedId = editor?.id;
     setEditor(null);
     setSavedEditor(null);
+    resetImages();
     if (editedId) requestAnimationFrame(() => focusBacklogEditButton(listRef.current, editedId));
   };
 
   const edit = async (id: string) => {
-    if (busy || !confirmBacklogDiscard(dirty, window.confirm)) return;
+    if (busy || checkingImages || !confirmBacklogDiscard(dirty, window.confirm)) return;
     setBusy(true);
     try {
       const item = await getBacklogItem(id);
       const next = editorFromItem(item);
       setEditor(next);
       setSavedEditor(next);
+      resetImages();
       setError(null);
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Unable to open item."); }
     finally { setBusy(false); }
@@ -156,13 +172,15 @@ export default function AgentBacklog({ onOpenCard, onDirtyChange }: {
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (!editor || busy) return;
+    if (!editor || busy || checkingImages || (editor.id && imageMode === "replace" && !images.length)) return;
     setBusy(true);
     try {
       const editedId = editor.id;
-      await saveBacklogEditor(editor, saveBacklogItem);
+      await saveBacklogEditor(editor, saveBacklogItem,
+        backlogImageSaveOptions(imageMode, images, Boolean(editor.id)));
       setEditor(null);
       setSavedEditor(null);
+      resetImages();
       await refresh(false);
       if (editedId) setFocusAfterSaveId(editedId);
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Unable to save item."); }
@@ -170,25 +188,26 @@ export default function AgentBacklog({ onOpenCard, onDirtyChange }: {
   };
 
   const remove = async (item: BacklogItem) => {
-    if (busy || (editor?.id === item.id && !confirmBacklogDiscard(dirty, window.confirm)) ||
+    if (busy || checkingImages || (editor?.id === item.id && !confirmBacklogDiscard(dirty, window.confirm)) ||
         !window.confirm(`Delete backlog item “${item.title}”?`)) return;
     setBusy(true);
     try {
       await deleteBacklogItem(item.id);
-      if (editor?.id === item.id) { setEditor(null); setSavedEditor(null); }
+      if (editor?.id === item.id) { setEditor(null); setSavedEditor(null); resetImages(); }
       await refresh();
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Unable to delete item."); }
     finally { setBusy(false); }
   };
 
   const promote = async (item: BacklogItem) => {
-    if (busy || !confirmBacklogPromotion(item.title, dirty, window.confirm)) return;
+    if (busy || checkingImages || !confirmBacklogPromotion(item.title, dirty, window.confirm)) return;
     setBusy(true);
     try {
       await promoteBacklogItem(item, sendBacklogToPlanning,
         (id) => setItems((current) => current.filter((entry) => entry.id !== id)), onOpenCard);
       setEditor(null);
       setSavedEditor(null);
+      resetImages();
       await refresh();
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Unable to send item to Planning."); }
     finally { setBusy(false); }
@@ -214,10 +233,28 @@ export default function AgentBacklog({ onOpenCard, onDirtyChange }: {
           <option>High</option><option>Medium</option><option>Low</option>
         </select>
       </label>
+      {editor.id && imageMode === "preserve" && <>
+        <AgentSavedImages attachments={editor.attachments} />
+        <p className="text-xs text-slate-600">Saved images stay attached unless you explicitly replace or remove the complete set.</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={busy} onClick={() => { setImageMode("replace"); setImages([]); }}
+            className="rounded border px-3 py-2 text-sm font-semibold">Replace images</button>
+          {Boolean(editor.attachments?.length) && <button type="button" disabled={busy} onClick={() => { setImageMode("remove"); setImages([]); }}
+            className="rounded border px-3 py-2 text-sm font-semibold">Remove all images</button>}
+        </div>
+      </>}
+      {editor.id && imageMode !== "preserve" && <div className="rounded border border-blue-200 bg-blue-50 p-3">
+        <p className="text-sm font-semibold">{imageMode === "remove" ? "All saved images will be removed when you save." : "New images will replace the complete saved set."}</p>
+        <button type="button" disabled={!canChangeImageContext(checkingImages, busy)}
+          onClick={() => { if (canChangeImageContext(checkingImages, busy)) resetImages(); }}
+          className="mt-2 rounded border px-3 py-2 text-sm font-semibold">Keep saved images</button>
+      </div>}
+      {(!editor.id || imageMode === "replace") && <AgentImagePicker files={images} onChange={setImages} onCheckingChange={setCheckingImages}
+        disabled={busy} label={imageMode === "replace" ? "Choose replacement images (at least one)" : "Attach images (optional)"} />}
       <div className="flex flex-wrap gap-2">
-        <button type="submit" disabled={busy || !editor.title.trim() || !editor.prompt.trim() || editor.title.length > 160 || editor.prompt.length > 20000}
+        <button type="submit" disabled={busy || checkingImages || !editor.title.trim() || !editor.prompt.trim() || editor.title.length > 160 || editor.prompt.length > 20000 || (imageMode === "replace" && !images.length)}
           className="rounded-md bg-blue-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{busy ? "Saving…" : "Save to Backlog"}</button>
-        <button type="button" onClick={closeEditor} disabled={busy} className="rounded-md border border-slate-300 px-4 py-2 text-sm font-bold">Cancel</button>
+        <button type="button" onClick={closeEditor} disabled={busy || checkingImages} className="rounded-md border border-slate-300 px-4 py-2 text-sm font-bold">Cancel</button>
       </div>
     </form>;
 
@@ -227,10 +264,8 @@ export default function AgentBacklog({ onOpenCard, onDirtyChange }: {
         <h2 className="text-xl font-black text-slate-950">Backlog</h2>
         <p className="text-sm text-slate-600">Saved requests stay inactive until you send one to Planning.</p>
       </div>
-      <button type="button" disabled={busy} onClick={() => {
-        if (!confirmBacklogDiscard(dirty, window.confirm)) return;
-        setEditor({ ...emptyEditor }); setSavedEditor({ ...emptyEditor });
-      }} className="rounded-md bg-slate-950 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">New Backlog Item</button>
+      <button type="button" disabled={busy || checkingImages} onClick={beginNewDraft}
+        className="rounded-md bg-slate-950 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">New Backlog Item</button>
     </div>
     {error && !editor && <div role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
     {editor && !editor.id && editorForm}
@@ -245,11 +280,8 @@ export default function AgentBacklog({ onOpenCard, onDirtyChange }: {
     {loading ? <p className="text-sm text-slate-600">Loading backlog…</p> : items.length === 0 ?
       <div className="rounded-md border border-slate-200 bg-white p-6 text-center shadow-sm">
         <p className="mb-3 text-sm text-slate-600">No saved backlog items yet.</p>
-        <button type="button" onClick={() => {
-          if (!confirmBacklogDiscard(dirty, window.confirm)) return;
-          setEditor({ ...emptyEditor }); setSavedEditor({ ...emptyEditor });
-        }}
-          className="rounded-md bg-blue-600 px-4 py-2 text-sm font-bold text-white">New Backlog Item</button>
+        <button type="button" disabled={busy || checkingImages} onClick={beginNewDraft}
+          className="rounded-md bg-blue-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">New Backlog Item</button>
       </div> : <div ref={listRef} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel} className={order === "custom" ? "grid gap-3" : "grid gap-3 md:grid-cols-2"}>
         {items.map((item, index) => <div key={item.id} className="min-w-0">
@@ -277,10 +309,11 @@ export default function AgentBacklog({ onOpenCard, onDirtyChange }: {
           </div>
           <p className="mt-1 text-xs text-slate-500">Updated {new Date(item.updated_at).toLocaleDateString()}</p>
           <p className="mt-3 line-clamp-3 whitespace-pre-wrap text-sm text-slate-700">{item.prompt}</p>
+          <AgentSavedImages attachments={item.attachments} />
           <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" data-backlog-edit-id={item.id} disabled={busy} onClick={() => void edit(item.id)} className="rounded border px-3 py-2 text-sm font-semibold">Edit</button>
-            <button type="button" disabled={busy} onClick={() => void remove(item)} className="rounded border px-3 py-2 text-sm font-semibold">Delete</button>
-            <button type="button" disabled={busy} onClick={() => void promote(item)} className="rounded bg-blue-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">{busy ? "Working…" : "Send to Planning"}</button>
+          <button type="button" data-backlog-edit-id={item.id} disabled={busy || checkingImages} onClick={() => void edit(item.id)} className="rounded border px-3 py-2 text-sm font-semibold">Edit</button>
+            <button type="button" disabled={busy || checkingImages} onClick={() => void remove(item)} className="rounded border px-3 py-2 text-sm font-semibold">Delete</button>
+            <button type="button" disabled={busy || checkingImages} onClick={() => void promote(item)} className="rounded bg-blue-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">{busy ? "Working…" : "Send to Planning"}</button>
           </div>
           </article>}
         </div>)}

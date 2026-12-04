@@ -3,10 +3,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { CardUsage, CodexUsageDashboard } from "./CodexUsage";
 import AgentBacklog from "./AgentBacklog";
+import { AgentImagePicker, AgentSavedImages } from "./AgentImages";
+import { canChangeImageContext } from "./agentImageFlow";
+import { isCurrentAgentCard, selectedAgentCardView } from "./agentCardSelection";
 import { confirmBacklogDiscard } from "./backlogFlow";
 
 import {
   addAgentFollowUp,
+  agentActionSupportsImages,
   AgentActions,
   createAgentCard,
   getAgentCard,
@@ -453,29 +457,35 @@ function CreateCardForm({
   onCancel,
 }: {
   disabled: boolean;
-  onCreate: (title: string, description: string) => void;
+  onCreate: (title: string, description: string, images: File[]) => Promise<boolean>;
   onCancel: () => void;
 }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [images, setImages] = useState<File[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [checkingImages, setCheckingImages] = useState(false);
+  const [submitError, setSubmitError] = useState(false);
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
     const cleanTitle = title.trim();
     const cleanDescription = description.trim();
     if (!cleanTitle || !cleanDescription) {
       return;
     }
-    onCreate(cleanTitle, cleanDescription);
-    setTitle("");
-    setDescription("");
-    onCancel();
+    if (disabled || submitting || checkingImages) return;
+    setSubmitting(true); setSubmitError(false);
+    const success = await onCreate(cleanTitle, cleanDescription, images);
+    setSubmitting(false);
+    if (success) { setTitle(""); setDescription(""); setImages([]); onCancel(); }
+    else setSubmitError(true);
   };
 
   return (
     <form
       className="w-full rounded-md border border-slate-200 bg-white p-4 shadow-sm"
-      onSubmit={submit}
+      onSubmit={(event) => { void submit(event); }}
     >
       <div className="mb-3 flex items-center justify-between gap-3">
         <h2 className="text-sm font-black uppercase text-slate-500">
@@ -512,12 +522,14 @@ function CreateCardForm({
           value={description}
         />
       </label>
+      <AgentImagePicker files={images} onChange={setImages} onCheckingChange={setCheckingImages} disabled={disabled || submitting} />
+      {submitError && <p role="alert" className="mt-2 text-sm text-red-700">Card upload failed. Your request and images are still here; review the error and retry.</p>}
       <button
         className="mt-3 w-full rounded-md bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-400"
-        disabled={disabled || !title.trim() || !description.trim()}
+        disabled={disabled || submitting || checkingImages || !title.trim() || !description.trim()}
         type="submit"
       >
-        Create Card
+        {submitting ? "Creating card…" : "Create Card"}
       </button>
     </form>
   );
@@ -530,13 +542,16 @@ function ActionPanel({
 }: {
   card: AgentCardDetail;
   actionInProgress: AgentAction | "create" | null;
-  onAction: (action: AgentAction, notes?: string | null, revision?: ReviewRevision) => void;
+  onAction: (action: AgentAction, notes?: string | null, revision?: ReviewRevision, images?: File[]) => Promise<boolean>;
 }) {
   const actions = card.allowed_actions.filter(
     (action) => action !== AgentActions.ADD_FOLLOW_UP,
   );
   const [pendingAction, setPendingAction] = useState<AgentAction | null>(null);
   const [notes, setNotes] = useState("");
+  const [images, setImages] = useState<File[]>([]);
+  const [checkingImages, setCheckingImages] = useState(false);
+  const [submitError, setSubmitError] = useState(false);
   const [decisions, setDecisions] = useState<Record<number, boolean>>({});
   const latestReview = card.runs.find((run) => run.id === card.latest_run?.id);
   const evidence = latestReview?.independent_review;
@@ -549,7 +564,7 @@ function ActionPanel({
     return null;
   }
 
-  const confirm = () => {
+  const confirm = async () => {
     if (!pendingAction) {
       return;
     }
@@ -562,9 +577,11 @@ function ActionPanel({
     }
 
     if (requestingRevision && !revisionReady) return;
-    onAction(pendingAction, notes, requestingRevision ? revisionRequest! : undefined);
-    setNotes("");
-    setPendingAction(null);
+    if (checkingImages || (images.length && !notes.trim())) return;
+    setSubmitError(false);
+    const success = await onAction(pendingAction, notes, requestingRevision ? revisionRequest! : undefined, images);
+    if (success) { setNotes(""); setImages([]); setPendingAction(null); }
+    else setSubmitError(true);
   };
 
   return (
@@ -580,9 +597,12 @@ function ActionPanel({
                 ? "border border-red-200 bg-white text-red-700 hover:bg-red-50"
                 : "bg-blue-600 text-white hover:bg-blue-700"
             }`}
-            disabled={actionInProgress !== null}
+            disabled={!canChangeImageContext(checkingImages, actionInProgress !== null)}
             key={action}
-            onClick={() => { setPendingAction(action); setDecisions({}); setNotes(""); }}
+            onClick={() => {
+              if (!canChangeImageContext(checkingImages, actionInProgress !== null)) return;
+              setPendingAction(action); setDecisions({}); setNotes(""); setImages([]); setSubmitError(false);
+            }}
             type="button"
           >
             {actionInProgress === action ? "Submitting..." : actionLabel(action)}
@@ -631,11 +651,15 @@ function ActionPanel({
             }
             value={notes}
           />
+          {agentActionSupportsImages(pendingAction) &&
+            <AgentImagePicker files={images} onChange={setImages} onCheckingChange={setCheckingImages} disabled={actionInProgress !== null} />}
+          {images.length > 0 && !notes.trim() && <p role="alert" className="mt-2 text-sm text-red-700">Add written instructions or notes with the images.</p>}
+          {submitError && <p role="alert" className="mt-2 text-sm text-red-700">Action failed. Your notes and images are still here; review the error and retry.</p>}
           <div className="mt-3 flex flex-wrap justify-end gap-2">
             <button
               className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100"
-              disabled={actionInProgress !== null}
-              onClick={() => setPendingAction(null)}
+              disabled={!canChangeImageContext(checkingImages, actionInProgress !== null)}
+              onClick={() => { if (canChangeImageContext(checkingImages, actionInProgress !== null)) setPendingAction(null); }}
               type="button"
             >
               Back
@@ -643,14 +667,14 @@ function ActionPanel({
             <button
               className="rounded-md bg-slate-950 px-3 py-2 text-sm font-bold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-400"
               disabled={
-                actionInProgress !== null ||
+                actionInProgress !== null || checkingImages ||
                 (requestingRevision && !revisionReady) ||
                 (
                   pendingAction === AgentActions.RETURN_TO_IMPLEMENTATION &&
                   !notes.trim()
-                )
+                ) || (images.length > 0 && !notes.trim())
               }
-              onClick={confirm}
+              onClick={() => { void confirm(); }}
               type="button"
             >
               Confirm
@@ -667,24 +691,32 @@ function FollowUpComposer({
   onSend,
 }: {
   disabled: boolean;
-  onSend: (content: string) => void;
+  onSend: (content: string, images: File[]) => Promise<boolean>;
 }) {
   const [content, setContent] = useState("");
+  const [images, setImages] = useState<File[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [checkingImages, setCheckingImages] = useState(false);
+  const [submitError, setSubmitError] = useState(false);
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
     const cleanContent = content.trim();
     if (!cleanContent) {
       return;
     }
-    onSend(cleanContent);
-    setContent("");
+    if (disabled || submitting || checkingImages) return;
+    setSubmitting(true); setSubmitError(false);
+    const success = await onSend(cleanContent, images);
+    setSubmitting(false);
+    if (success) { setContent(""); setImages([]); }
+    else setSubmitError(true);
   };
 
   return (
     <form
       className="rounded-md border border-slate-200 bg-white p-4 shadow-sm"
-      onSubmit={submit}
+      onSubmit={(event) => { void submit(event); }}
     >
       <h2 className="text-sm font-black uppercase text-slate-500">
         Send Follow-up
@@ -696,12 +728,14 @@ function FollowUpComposer({
         onChange={(event) => setContent(event.target.value)}
         value={content}
       />
+      <AgentImagePicker files={images} onChange={setImages} onCheckingChange={setCheckingImages} disabled={disabled || submitting} />
+      {submitError && <p role="alert" className="mt-2 text-sm text-red-700">Follow-up failed. Your message and images are still here; review the error and retry.</p>}
       <button
         className="mt-3 rounded-md bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-400"
-        disabled={disabled || !content.trim()}
+        disabled={disabled || submitting || checkingImages || !content.trim()}
         type="submit"
       >
-        Send
+        {submitting ? "Sending…" : "Send"}
       </button>
     </form>
   );
@@ -935,6 +969,7 @@ function MessageCard({ message }: { message: AgentMessage }) {
         </div>
       </div>
       <CopyableBlock label="Message" text={message.content} />
+      <AgentSavedImages attachments={message.attachments} />
     </article>
   );
 }
@@ -1088,10 +1123,10 @@ function CardDetail({
   usageSummary: CodexSummary | null;
   usageCurrent: boolean;
   isLoading: boolean;
-  onAction: (action: AgentAction, notes?: string | null, revision?: ReviewRevision) => void;
+  onAction: (action: AgentAction, notes?: string | null, revision?: ReviewRevision, images?: File[]) => Promise<boolean>;
   onBack: () => void;
   onUsageRefresh: () => void;
-  onSendFollowUp: (content: string) => void;
+  onSendFollowUp: (content: string, images: File[]) => Promise<boolean>;
 }) {
   return (
     <div className="space-y-5">
@@ -1188,6 +1223,13 @@ export default function AgentScreen() {
   const [cards, setCards] = useState<AgentCardSummary[]>([]);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [selectedCard, setSelectedCard] = useState<AgentCardDetail | null>(null);
+  // Ignore older card fetches after a selection change, including polling responses.
+  const selectedCardIdRef = useRef<string | null>(null);
+  const chooseCard = (id: string | null) => {
+    selectedCardIdRef.current = id;
+    setSelectedCardId(id);
+    setSelectedCard(null);
+  };
   const [includeClosed, setIncludeClosed] = useState(false);
   const [isLoadingCards, setIsLoadingCards] = useState(true);
   const [isLoadingCard, setIsLoadingCard] = useState(false);
@@ -1228,6 +1270,7 @@ export default function AgentScreen() {
     () => cards.find((card) => card.id === selectedCardId) ?? null,
     [cards, selectedCardId],
   );
+  const cardView = selectedAgentCardView(selectedCardId, selectedCard);
 
   const loadCards = useCallback(
     async (silent = false) => {
@@ -1261,16 +1304,15 @@ export default function AgentScreen() {
       }
       try {
         const nextCard = await getAgentCard(cardId);
-        setSelectedCard(nextCard);
-        setSelectedCardId(nextCard.id);
+        if (isCurrentAgentCard(selectedCardIdRef.current, nextCard.id)) setSelectedCard(nextCard);
       } catch (caught) {
-        if (!silent) {
+        if (!silent && isCurrentAgentCard(selectedCardIdRef.current, cardId)) {
           setErrorMessage(
             caught instanceof Error ? caught.message : "Unable to load Agent card.",
           );
         }
       } finally {
-        if (!silent) {
+        if (!silent && isCurrentAgentCard(selectedCardIdRef.current, cardId)) {
           setIsLoadingCard(false);
         }
       }
@@ -1296,72 +1338,78 @@ export default function AgentScreen() {
   }, [actionInProgress, loadCard, loadCards, selectedCardId]);
 
   const selectCard = (cardId: string) => {
-    setSelectedCardId(cardId);
+    if (selectedCardIdRef.current === cardId) return;
+    chooseCard(cardId);
     void loadCard(cardId, false);
   };
 
-  const createCard = async (title: string, description: string) => {
+  const createCard = async (title: string, description: string, images: File[]): Promise<boolean> => {
     setActionInProgress("create");
     setErrorMessage(null);
     try {
-      const card = await createAgentCard(title, description);
+      const card = await createAgentCard(title, description, images);
+      selectedCardIdRef.current = card.id;
       setSelectedCard(card);
       setSelectedCardId(card.id);
       await loadCards(true);
+      return true;
     } catch (caught) {
       setErrorMessage(
         caught instanceof Error ? caught.message : "Unable to create Agent card.",
       );
+      return false;
     } finally {
       setActionInProgress(null);
     }
   };
 
-  const sendFollowUp = async (content: string) => {
-    if (!selectedCard) {
-      return;
+  const sendFollowUp = async (content: string, images: File[]): Promise<boolean> => {
+    if (!selectedCard || !isCurrentAgentCard(selectedCardIdRef.current, selectedCard.id)) {
+      return false;
     }
     if (!selectedCard.allowed_actions.includes(AgentActions.ADD_FOLLOW_UP)) {
       setErrorMessage("This card is not accepting follow-up messages right now.");
-      return;
+      return false;
     }
 
     setActionInProgress(AgentActions.ADD_FOLLOW_UP);
     setErrorMessage(null);
     try {
-      const card = await addAgentFollowUp(selectedCard.id, content);
-      setSelectedCard(card);
-      setSelectedCardId(card.id);
+      const card = await addAgentFollowUp(selectedCard.id, content, images);
+      if (isCurrentAgentCard(selectedCardIdRef.current, card.id)) setSelectedCard(card);
       await loadCards(true);
+      return true;
     } catch (caught) {
       setErrorMessage(
         caught instanceof Error ? caught.message : "Unable to send follow-up.",
       );
+      return false;
     } finally {
       setActionInProgress(null);
     }
   };
 
-  const runAction = async (action: AgentAction, notes?: string | null, revision?: ReviewRevision) => {
-    if (!selectedCard) {
-      return;
+  const runAction = async (action: AgentAction, notes?: string | null, revision?: ReviewRevision, images: File[] = []): Promise<boolean> => {
+    if (!selectedCard || !isCurrentAgentCard(selectedCardIdRef.current, selectedCard.id)) {
+      return false;
     }
     if (!selectedCard.allowed_actions.includes(action)) {
       setErrorMessage("That action is no longer available. Refresh the card and try again.");
-      return;
+      return false;
     }
 
     setActionInProgress(action);
     setErrorMessage(null);
     try {
-      const card = await performAgentAction(selectedCard, action, notes, revision);
-      setSelectedCard(card);
-      setSelectedCardId(card.id);
+      const card = await performAgentAction(selectedCard, action, notes, revision, images);
+      if (isCurrentAgentCard(selectedCardIdRef.current, card.id)) setSelectedCard(card);
       await loadCards(true);
+      return true;
     } catch (caught) {
       setErrorMessage(
         caught instanceof Error ? caught.message : "Agent action failed.",
       );
+      return false;
     } finally {
       setActionInProgress(null);
     }
@@ -1388,8 +1436,7 @@ export default function AgentScreen() {
   const openPromotedCard = (id: string) => {
     setActiveTab("cards");
     setScrollToPromotedCard(true);
-    setSelectedCard(null);
-    setSelectedCardId(id);
+    chooseCard(id);
     void loadCard(id);
     void loadCards(true);
   };
@@ -1434,7 +1481,7 @@ export default function AgentScreen() {
       <div id="agent-panel-cards" role="tabpanel" aria-labelledby="agent-tab-cards" hidden={activeTab !== "cards"} tabIndex={0}>
       <CardToolbar
         key={selectedCardId ?? "no-card"}
-        card={selectedCard?.id === selectedCardId ? selectedCard : null}
+        card={cardView?.card ?? null}
         actionInProgress={actionInProgress}
         isLoadingCard={isLoadingCard}
         isCreateFormOpen={isCreateFormOpen}
@@ -1493,17 +1540,17 @@ export default function AgentScreen() {
               onCreate={createCard}
             />
           )}
-          {selectedCard ? (
+          {cardView ? (
             <CardDetail
+              key={cardView.key}
               actionInProgress={actionInProgress}
-              card={selectedCard}
+              card={cardView.card}
               usageSummary={usageSummary}
               usageCurrent={usageSummary !== null && usageSummaryVersion === usageSummaryRefresh}
               isLoading={isLoadingCard}
               onAction={runAction}
               onBack={() => {
-                setSelectedCard(null);
-                setSelectedCardId(null);
+                chooseCard(null);
               }}
               onUsageRefresh={refreshUsageSummary}
               onSendFollowUp={sendFollowUp}

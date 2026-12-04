@@ -32,10 +32,20 @@ console.log(JSON.stringify([
         stub='''const sent: unknown[]=[];
 async function apiRequest<T>(path:string, options:unknown):Promise<T> {
  sent.push({path,options});return {success:true,data:{}} as T;
+}
+async function authenticatedImageBlob():Promise<Blob> {
+ throw new Error('Unexpected attachment fetch');
 }'''
-        source=source.replace('import { apiRequest } from "./authenticatedApi";',stub)
+        auth_import='import { apiRequest, authenticatedImageBlob } from "./authenticatedApi";'
+        body_import='import { agentRequestBody } from "./agentRequestBody";'
+        self.assertIn(auth_import,source)
+        self.assertIn(body_import,source)
+        source=source.replace(auth_import,stub).replace(body_import,
+            'import { agentRequestBody } from "./agentRequestBody.ts";')
         with tempfile.TemporaryDirectory(prefix='review-ts-client-') as directory:
             path=Path(directory)/'client.ts';path.write_text(source+'\nexport {sent};\n')
+            (Path(directory)/'agentRequestBody.ts').write_text(
+                (ROOT/'frontend-web/src/api/agentRequestBody.ts').read_text())
             script=f'''import {{AgentActions,performAgentAction,reviewRevisionForCard,sent}} from {json.dumps(path.as_uri())};
 const digest='a'.repeat(64);
 const run={{id:'review-id',phase:'review',status:'succeeded',card_revision:1,result_metadata:{{}},independent_review:{{candidate_digest:digest,decision:'request_changes',findings:[{{issue:'observation',blocking:false,required_change:null}},{{issue:'defect',blocking:true,required_change:'fix'}}]}}}};

@@ -1,4 +1,18 @@
-import { apiRequest } from "./authenticatedApi";
+import { apiRequest, authenticatedImageBlob } from "./authenticatedApi";
+import { agentRequestBody } from "./agentRequestBody";
+
+export type AgentAttachment = {
+  id: string;
+  content_type: "image/jpeg" | "image/png" | "image/webp";
+  width: number;
+  height: number;
+  byte_size: number;
+  sha256: string;
+};
+
+export function getAgentAttachment(id: string): Promise<Blob> {
+  return authenticatedImageBlob(`/agent/attachments/${encodeURIComponent(id)}`, "Unable to load Agent image.");
+}
 
 export const AgentActions = {
   ADD_FOLLOW_UP: "add_follow_up",
@@ -15,6 +29,11 @@ export const AgentActions = {
 
 export type AgentAction = (typeof AgentActions)[keyof typeof AgentActions];
 
+export function agentActionSupportsImages(action: AgentAction): boolean {
+  return action === AgentActions.RETURN_TO_IMPLEMENTATION ||
+    action === AgentActions.RETRY || action === AgentActions.CONTINUE_CORRECTIONS;
+}
+
 export type BacklogPriority = "High" | "Medium" | "Low";
 export type BacklogItem = {
   id: string;
@@ -27,6 +46,7 @@ export type BacklogItem = {
   created_at: string;
   updated_at: string;
   sort_order: number | null;
+  attachments?: AgentAttachment[];
 };
 type BacklogItemResponse = { success: boolean; data: BacklogItem };
 type BacklogListResponse = { success: boolean; data: BacklogItem[]; revision: number };
@@ -53,9 +73,12 @@ export async function getBacklogItem(id: string): Promise<BacklogItem> {
 
 export async function saveBacklogItem(
   data: { title: string; prompt: string; priority: BacklogPriority }, id?: string,
+  options: { images?: File[]; replaceImages?: boolean } = {},
 ): Promise<BacklogItem> {
+  const request = { ...data, ...(id && options.replaceImages ? { replace_images: true } : {}) };
   const response = await apiRequest<BacklogItemResponse>(id ? `/agent/backlog/${id}` : "/agent/backlog", {
-    method: id ? "PUT" : "POST", body: JSON.stringify(data),
+    method: id ? "PUT" : "POST",
+    body: agentRequestBody(request, options.images, Boolean(id && options.replaceImages)),
   });
   return response.data;
 }
@@ -125,6 +148,7 @@ export type AgentMessage = {
   created_by: string | null;
   client_message_id: string | null;
   created_at: string;
+  attachments?: AgentAttachment[];
 };
 
 export type AgentRun = {
@@ -344,14 +368,15 @@ export async function getAgentCard(cardId: string): Promise<AgentCardDetail> {
 export async function createAgentCard(
   title: string,
   description: string,
+  images: File[] = [],
 ): Promise<AgentCardDetail> {
   const response = await apiRequest<AgentCardResponse>("/agent/cards", {
     method: "POST",
-    body: JSON.stringify({
+    body: agentRequestBody({
       title,
       description,
       client_message_id: crypto.randomUUID(),
-    }),
+    }, images),
   });
   return response.data;
 }
@@ -359,15 +384,16 @@ export async function createAgentCard(
 export async function addAgentFollowUp(
   cardId: string,
   content: string,
+  images: File[] = [],
 ): Promise<AgentCardDetail> {
   const response = await apiRequest<AgentCardResponse>(
     `/agent/cards/${cardId}/messages`,
     {
       method: "POST",
-      body: JSON.stringify({
+      body: agentRequestBody({
         content,
         client_message_id: crypto.randomUUID(),
-      }),
+      }, images),
     },
   );
   return response.data;
@@ -411,6 +437,7 @@ export async function performAgentAction(
   action: AgentAction,
   notes?: string | null,
   revision?: ReviewRevision,
+  images: File[] = [],
 ): Promise<AgentCardDetail> {
   const correctionInstructions = notes?.trim() ?? "";
   const returningToImplementation =
@@ -425,6 +452,12 @@ export async function performAgentAction(
   if (action === AgentActions.CONTINUE_CORRECTIONS && !revision) {
     throw new Error("The exact review candidate and correction findings are required.");
   }
+  if (images.length && !agentActionSupportsImages(action)) {
+    throw new Error("Images are not supported for this action.");
+  }
+  if (images.length && !correctionInstructions) {
+    throw new Error("Instructions or notes are required when attaching images.");
+  }
   const latestReview = action === AgentActions.RETRY_REVIEW
     ? card.runs?.find((run) => run.id === card.latest_run?.id)
     : undefined;
@@ -438,16 +471,14 @@ export async function performAgentAction(
        typeof reviewDigest !== "string" || !/^[0-9a-f]{64}$/.test(reviewDigest))) {
     throw new Error("A retryable review execution with a verified candidate digest is required.");
   }
-  const commonOptions = {
-    method: "POST",
-    body: action === AgentActions.RETRY_REVIEW
-      ? JSON.stringify({ candidate_digest: reviewDigest, notes: correctionInstructions || undefined })
-      : action === AgentActions.CONTINUE_CORRECTIONS
-      ? JSON.stringify({ candidate_digest: revision!.candidate_digest, finding_indexes: revision!.finding_indexes, notes: correctionInstructions || undefined })
-      : returningToImplementation
-      ? JSON.stringify({ content: correctionInstructions })
-      : decisionBody(notes),
-  };
+  const request = action === AgentActions.RETRY_REVIEW
+    ? { candidate_digest: reviewDigest, notes: correctionInstructions || undefined }
+    : action === AgentActions.CONTINUE_CORRECTIONS
+    ? { candidate_digest: revision!.candidate_digest, finding_indexes: revision!.finding_indexes, notes: correctionInstructions || undefined }
+    : returningToImplementation
+    ? { content: correctionInstructions }
+    : JSON.parse(decisionBody(notes)) as AgentDecisionRequest;
+  const commonOptions = { method: "POST", body: agentRequestBody(request, images) };
 
   const path = (() => {
     switch (action) {
