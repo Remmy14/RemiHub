@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { useAuth } from "./auth/AuthProvider";
@@ -58,6 +58,7 @@ export default function FitnessChallengesScreen() {
   const admin = user?.role === "admin";
   const [list, setList] = useState<Challenge[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  const selectedRef = useRef<string | null>(null);
   const [detail, setDetail] = useState<Challenge | null>(null);
   const [feed, setFeed] = useState<Entry[]>([]);
   const [offset, setOffset] = useState(0);
@@ -91,24 +92,38 @@ export default function FitnessChallengesScreen() {
   async function loadList() {
     const rows = await challenges(); setList(rows);
     if (selected && !rows.some((row) => row.id === selected)) {
+      selectedRef.current = null;
       setSelected(null); setDetail(null); setFeed([]);
     }
   }
-  async function loadDetail(id: string) {
+  const loadDetail = useCallback(async (id: string) => {
     const item = await challenge(id);
     const rows = item.challenge_type === "percentage_weight_loss" ? [] : await entries(id);
-    setDetail(item); setFeed(rows); setOffset(rows.length);
+    if (selectedRef.current === id) {
+      setDetail(item); setFeed(rows); setOffset(rows.length);
+    }
     return item;
-  }
+  }, []);
+  const selectChallenge = useCallback(async (id: string, closeAdminForm = true) => {
+    selectedRef.current = id;
+    setError(""); setSelected(id);
+    if (closeAdminForm) setShowAdmin(false);
+    try {
+      const item = await loadDetail(id);
+      if (selectedRef.current === id) setEntryDate(item.today);
+    } catch (caught) { if (selectedRef.current === id) setError(String(caught)); }
+  }, [loadDetail]);
   useEffect(() => {
-    challenges().then(setList).catch((caught) => setError(String(caught)));
+    let active = true;
+    challenges().then((rows) => {
+      if (!active) return;
+      setList(rows);
+      const firstActive = rows.find((row) => row.status === "active");
+      if (firstActive && selectedRef.current === null) void selectChallenge(firstActive.id, false);
+    }).catch((caught) => { if (active) setError(String(caught)); });
     if (admin) listEnrolledUsers().then(setUsers).catch((caught) => setError(String(caught)));
-  }, [admin]);
-
-  async function selectChallenge(id: string) {
-    setError(""); setSelected(id); setShowAdmin(false);
-    try { const item = await loadDetail(id); setEntryDate(item.today); } catch (caught) { setError(String(caught)); }
-  }
+    return () => { active = false; };
+  }, [admin, selectChallenge]);
   function beginAdmin(item?: Challenge) {
     setEditingChallenge(Boolean(item)); setShowAdmin(true);
     setName(item?.name || ""); setDescription(item?.description || "");
