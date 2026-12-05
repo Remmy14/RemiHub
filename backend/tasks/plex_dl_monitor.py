@@ -180,7 +180,11 @@ def process_tv(item_path, dest):
     # We will split on the season/episode number, hopefully it's in a standard format
     new_item = item_path.split('/')[-1].upper()
     new_item = new_item.replace('.', ' ')
-    info = re.search('S\\d{1,2}([-+]?E\\d{1,2})+', new_item)
+    info = re.search(
+        r'S(?P<season>\d{1,2})E(?P<episode>\d{1,2})(?:-E(?P<end>\d{1,2}))?',
+        new_item,
+    )
+    episode_end = None
 
     if not info:
         try:
@@ -201,9 +205,11 @@ def process_tv(item_path, dest):
             except:
                 info = None
     else:
+        season = int(info.group('season'))
+        episode = int(info.group('episode'))
+        if info.group('end') is not None:
+            episode_end = int(info.group('end'))
         info = info.group()
-        season = int(info.split('E')[0].split('S')[1])
-        episode = int(info.split('E')[1])
     series = new_item.split(info)[0].replace('-', '').strip().title()
     extra = new_item.split(info)[1].replace('-', '').replace('(', '').replace(')', '')
 
@@ -243,12 +249,14 @@ def process_tv(item_path, dest):
     except:
         year = None
 
+    episode_range = f'-E{episode_end:02d}' if episode_end is not None else ''
+
     if year:
         series = series.split(year)[0].replace('(', '').replace(')', '').strip()
 
-        new_name = f'{series} ({year}) - S{season:02d}E{episode:02d}{ep_name}.{extension}'
+        new_name = f'{series} ({year}) - S{season:02d}E{episode:02d}{episode_range}{ep_name}.{extension}'
     else:
-        new_name = f'{series} - S{season:02d}E{episode:02d}{ep_name}.{extension}'
+        new_name = f'{series} - S{season:02d}E{episode:02d}{episode_range}{ep_name}.{extension}'
 
     return move_file(
         source=item_path,

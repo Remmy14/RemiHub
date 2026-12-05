@@ -39,6 +39,59 @@ class PlexMonitorLifecycleTests(unittest.TestCase):
             self.conflicts.pop(source, None)
         return {"completed": False}
 
+    def test_tv_episode_range_has_one_plex_destination(self):
+        staging = self.root / "Temp" / "TV"
+        staging.mkdir()
+        source = staging / "SHOW.S08E23-E24.mkv"
+        source.write_bytes(b"two episodes")
+
+        self.assertTrue(monitor.get_new_downloads(str(staging), str(self.library), "TV"))
+
+        destination = self.library / "TV" / "Show" / "Season 08" / "Show - S08E23-E24.mkv"
+        self.assertEqual(destination.read_bytes(), b"two episodes")
+        self.assertFalse(source.exists())
+        self.assertEqual([Path(kwargs["destination"]) for _, state, kwargs in self.states
+                          if state == "completed"], [destination])
+
+    def test_tv_episode_range_preserves_year_and_episode_title(self):
+        staging = self.root / "Temp" / "TV"
+        staging.mkdir()
+        source = staging / "EXAMPLE.SHOW.2020.S08E23-E24.Double.Finale.1080p.mkv"
+        source.write_bytes(b"two episodes")
+
+        self.assertTrue(monitor.get_new_downloads(str(staging), str(self.library), "TV"))
+
+        destination = (self.library / "TV" / "Example Show (2020)" / "Season 08"
+                       / "Example Show (2020) - S08E23-E24 - Double Finale.mkv")
+        self.assertEqual(destination.read_bytes(), b"two episodes")
+
+    def test_tv_episode_range_zero_pads_each_number(self):
+        staging = self.root / "Temp" / "TV"
+        staging.mkdir()
+        (staging / "SHOW.S1E2-E3.mkv").write_bytes(b"two episodes")
+
+        self.assertTrue(monitor.get_new_downloads(str(staging), str(self.library), "TV"))
+
+        destination = self.library / "TV" / "Show" / "Season 01" / "Show - S01E02-E03.mkv"
+        self.assertEqual(destination.read_bytes(), b"two episodes")
+
+    def test_tv_single_episode_names_remain_unchanged(self):
+        staging = self.root / "Temp" / "TV"
+        staging.mkdir()
+        names = {
+            "EXAMPLE.SHOW.S01E02.Pilot.1080p.mkv":
+                "Example Show/Season 01/Example Show - S01E02 - Pilot.mkv",
+            "OTHER.SHOW.EP03.mkv": "Other Show/Season 01/Other Show - S01E03.mkv",
+            "THIRD.SHOW.1x04.mkv": "Third Show/Season 01/Third Show - S01E04.mkv",
+        }
+        for filename in names:
+            (staging / filename).write_bytes(b"single episode")
+
+        self.assertTrue(monitor.get_new_downloads(str(staging), str(self.library), "TV"))
+
+        for destination in names.values():
+            self.assertEqual((self.library / "TV" / destination).read_bytes(), b"single episode")
+
     def test_nested_media_moves_and_verifies_each_destination(self):
         nested = self.staging / "Package" / "More"
         nested.mkdir(parents=True)
