@@ -215,12 +215,15 @@ class MonitoringTests(unittest.TestCase):
         self.sync_patch = patch.object(plex_service, "sync_link_inventory")
         self.packages_patch = patch.object(plex_service.jd2, "query_packages", return_value=[])
         self.lifecycle_patch = patch.object(plex_service, "record_request_lifecycle")
+        self.reconcile_patch = patch.object(plex_service, "reconcile_late_file_ownership")
         self.tracking_patch.start()
         self.sync_patch.start()
         self.packages_patch.start()
         self.lifecycle_patch.start()
+        self.reconcile_patch.start()
 
     def tearDown(self):
+        self.reconcile_patch.stop()
         self.lifecycle_patch.stop()
         self.packages_patch.stop()
         self.sync_patch.stop()
@@ -492,6 +495,7 @@ class MonitoringTests(unittest.TestCase):
         with patch.object(plex_service, "_transaction", transaction):
             plex_service.refresh_link_inventory()
         self.assertEqual(plex_service.sync_link_inventory.call_args.args[1][0]["id"], 7)
+        plex_service.reconcile_late_file_ownership.assert_called_once_with()
 
     @patch.object(plex_service.jd2, "query_links")
     def test_monitor_updates_tracked_part_and_discovers_later_jobless_part(self, query):
@@ -534,6 +538,7 @@ class MonitoringTests(unittest.TestCase):
             second = plex_service.sync_link_inventory.call_args.args[1]
         self.assertEqual({(file["id"], file["finished"]) for file in second},
                          {(7, True), (8, True)})
+        self.assertEqual(plex_service.reconcile_late_file_ownership.call_count, 2)
         self.assertTrue(any(call.args[1] == [42] for call in query.call_args_list))
 
     @patch.object(plex_service.jd2, "query_links")

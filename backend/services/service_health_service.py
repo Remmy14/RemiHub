@@ -1508,6 +1508,10 @@ def evaluate_plex_monitor_component(checked_at: datetime) -> HealthComponent:
                            FROM public.plex_download_files
                            WHERE state IN ('queued_for_plex', 'processing')""")
             pending_count, oldest_queued_at, oldest_processing_at = cur.fetchone()
+            cur.execute("""SELECT count(*), min(discovered_at)
+                           FROM public.plex_download_files
+                           WHERE state = 'completed' AND request_id IS NULL""")
+            unowned_count, oldest_unowned_at = cur.fetchone()
             cur.execute("""SELECT count(*), max(updated_at)
                            FROM public.plex_download_files
                            WHERE state = 'failed' AND updated_at >= %s""",
@@ -1590,7 +1594,12 @@ def evaluate_plex_monitor_component(checked_at: datetime) -> HealthComponent:
                   queue_message,
                   f'oldest={oldest.isoformat() if oldest else "none"}; count={pending_count}')
 
-    checks = [poll, scans, failures, queue]
+    unowned = check('plex-monitor-unowned-receipts', 'Unowned Plex receipts',
+                    HealthStatus.DEGRADED if unowned_count else HealthStatus.IDLE,
+                    'Completed file receipts awaiting verified JD2 ownership',
+                    f'oldest={oldest_unowned_at.isoformat() if oldest_unowned_at else "none"}; '
+                    f'count={unowned_count}')
+    checks = [poll, scans, failures, queue, unowned]
     statuses = {item.status for item in checks}
     if HealthStatus.UNHEALTHY in statuses:
         status = HealthStatus.UNHEALTHY

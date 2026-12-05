@@ -718,6 +718,9 @@ def sync_link_inventory(row: dict, files: list[dict]) -> None:
     if row["jd2_job_id"] is None:
         return
     with _transaction() as cur:
+        # Serialize inventory writes with late ownership checks, including
+        # inserts that row locks on existing links could not protect.
+        cur.execute("SELECT pg_advisory_xact_lock(851093, 1)")
         for file in files:
             if file.get("source") != "downloads" or file.get("id") is None:
                 continue
@@ -759,6 +762,93 @@ def sync_link_inventory(row: dict, files: list[dict]) -> None:
         _maybe_complete(cur, str(row["id"]))
 
 
+def reconcile_late_file_ownership() -> int:
+    """Bind only an unambiguous, verified receipt after a complete JD2 poll.
+
+    An old path can be reused. Neither a matching name nor a later inventory
+    observation proves ownership of a particular processing attempt.
+    """
+    bound = 0
+    with _transaction() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(851093, 1)")
+        cur.execute("""SELECT DISTINCT source_path FROM public.plex_download_files
+                       WHERE state = 'completed' AND request_id IS NULL""")
+        paths = [row[0] for row in cur.fetchall()]
+        for source in paths:
+            cur.execute("""SELECT id, request_id, jd2_job_id, link_id, state,
+                                  source_size, destination_path, discovered_at,
+                                  started_at, completed_at
+                           FROM public.plex_download_files WHERE source_path = %s
+                           ORDER BY discovered_at, id FOR UPDATE""", (source,))
+            attempts = cur.fetchall()
+            # A second receipt, including one already assigned to an owner,
+            # makes the path's history insufficient to identify this attempt.
+            if len(attempts) != 1:
+                continue
+            (file_id, owner, job, link, state, size, destination,
+             discovered, started, completed) = attempts[0]
+            if (owner is not None or job is not None or link is not None
+                    or state != 'completed' or size is None or size < 0
+                    or not destination or not discovered or not started or not completed
+                    or not discovered <= started <= completed):
+                continue
+            cur.execute("""SELECT links.request_id, links.jd2_job_id, links.link_id,
+                                  links.kind, links.finished, requests.requested_at,
+                                  requests.submission_outcome, requests.jd2_job_id
+                           FROM public.plex_download_links AS links
+                           JOIN public.plex_download_requests AS requests
+                             ON requests.id = links.request_id
+                           WHERE links.source_path = %s FOR UPDATE OF links""", (source,))
+            matches = cur.fetchall()
+            if len(matches) != 1:
+                continue
+            request_id, job_id, link_id, kind, finished, requested, outcome, request_job = matches[0]
+            if (kind != 'media' or not finished or outcome != 'succeeded'
+                    or job_id != request_job or requested is None
+                    or requested > discovered):
+                continue
+            cur.execute("""SELECT count(*) FROM public.plex_download_links
+                           WHERE link_id = %s""", (link_id,))
+            if cur.fetchone()[0] != 1:
+                continue
+            cur.execute("""SELECT EXISTS (
+                           SELECT 1 FROM public.plex_download_links
+                           WHERE request_id = %s AND kind = 'archive')""", (request_id,))
+            if cur.fetchone()[0]:
+                continue
+            cur.execute("""SELECT EXISTS (
+                           SELECT 1 FROM public.plex_download_files
+                           WHERE request_id = %s AND link_id = %s AND id <> %s)""",
+                        (request_id, link_id, file_id))
+            if cur.fetchone()[0]:
+                continue
+            # Verify the placement while the receipt and inventory are locked.
+            # No media is moved, replaced, or removed by this function.
+            try:
+                if (str(Path(source).resolve()) != source or os.path.lexists(source)
+                        or not Path(destination).is_file()):
+                    continue
+                if Path(destination).stat().st_size != size:
+                    continue
+            except OSError:
+                continue
+            cur.execute("""UPDATE public.plex_download_files
+                           SET request_id = %s, jd2_job_id = %s, link_id = %s
+                           WHERE id = %s AND request_id IS NULL
+                             AND jd2_job_id IS NULL AND link_id IS NULL
+                           RETURNING id""", (request_id, job_id, link_id, file_id))
+            if cur.fetchone() is None:
+                continue
+            cur.execute("""INSERT INTO public.plex_download_events
+                           (request_id, file_id, state, detail)
+                           VALUES (%s, %s, 'ownership_bound',
+                                   'Late JD2 inventory matched verified Plex receipt')""",
+                        (request_id, file_id))
+            _maybe_complete(cur, str(request_id))
+            bound += 1
+    return bound
+
+
 def refresh_link_inventory():
     """Called by the existing Plex monitor loop; no additional worker is needed."""
     with _transaction() as cur:
@@ -782,6 +872,7 @@ def refresh_link_inventory():
             {"link_id": link_id, "jd2_job_id": job_id}
             for link_id, job_id in cur.fetchall()
         ]}})
+    inventory_complete = True
     for start in range(0, len(rows), 50):
         batch = rows[start:start + 50]
         job_ids = [row["jd2_job_id"] for row in batch]
@@ -789,6 +880,7 @@ def refresh_link_inventory():
             job_ids, include_packages=True, known_link_jobs=ownership,
             discover_job_ids=_discovery_jobs(batch))
         if truncated:
+            inventory_complete = False
             # A large job can exhaust the shared 1,000-link page cap and hide
             # another job's empty result. Probe only old, linkless jobs on their
             # own; each probe has the same fixed page bound. A truncated or
@@ -832,6 +924,8 @@ def refresh_link_inventory():
                 merged, incomplete = _merge_observed_files(files, record["links"])
                 summary = _summary(row, merged, inventory_incomplete=incomplete, tracking=record)
                 record_request_lifecycle(str(row["id"]), summary["state"])
+    if inventory_complete:
+        reconcile_late_file_ownership()
 
 
 def _reconcile_empty_discovery(row: dict, ownership: dict[str, int | None]) -> list[dict]:

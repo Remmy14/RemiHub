@@ -9,10 +9,10 @@ from backend.services import plex_service, service_health_service as health
 NOW = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
 
 
-def assessment(worker, pending=(0, None, None), failed=(0, None)):
+def assessment(worker, pending=(0, None, None), failed=(0, None), unowned=(0, None)):
     conn = MagicMock()
     cur = conn.cursor.return_value.__enter__.return_value
-    cur.fetchone.side_effect = [worker, pending, failed]
+    cur.fetchone.side_effect = [worker, pending, unowned, failed]
     with patch.object(health, 'get_db_conn', return_value=conn), \
          patch.object(health, 'put_db_conn') as release:
         result = health.evaluate_plex_monitor_component(NOW)
@@ -33,7 +33,15 @@ class PlexMonitorAssessmentTests(unittest.TestCase):
         self.assertEqual(result.status, HealthStatus.IDLE)
         self.assertEqual([item.status for item in result.dependencies],
                          [HealthStatus.HEALTHY, HealthStatus.IDLE,
-                          HealthStatus.HEALTHY, HealthStatus.IDLE])
+                          HealthStatus.HEALTHY, HealthStatus.IDLE, HealthStatus.IDLE])
+
+    def test_unowned_completed_receipts_remain_visible_without_paths(self):
+        result = assessment(worker(), unowned=(2, NOW - timedelta(hours=3)))
+        self.assertEqual(result.status, HealthStatus.DEGRADED)
+        receipt = result.dependencies[-1]
+        self.assertEqual(receipt.status, HealthStatus.DEGRADED)
+        self.assertIn('count=2', receipt.observed)
+        self.assertNotIn('/mnt/', receipt.observed)
 
     def test_successful_scan_count_and_recency_are_visible(self):
         result = assessment(worker(scan_count=3))
