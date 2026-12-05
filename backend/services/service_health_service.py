@@ -30,6 +30,10 @@ SYSTEMD_TIMEOUT_SECONDS = 3
 SNAPSHOT_SINGLETON_ID = "current"
 SNAPSHOT_FRESHNESS_COMPONENT_ID = "health-collector-snapshot-freshness"
 SNAPSHOT_STALE_AFTER_SECONDS = 90
+PLEX_POLL_STALE_AFTER = timedelta(minutes=3)
+PLEX_QUEUE_WARNING_AFTER = timedelta(hours=2)
+PLEX_QUEUE_UNHEALTHY_AFTER = timedelta(hours=6)
+PLEX_FAILURE_WINDOW = timedelta(hours=24)
 COMMIT_HASH_LENGTH = 40
 DEPLOYMENT_BASELINE_PARITY_COMPONENT_ID = "deployment-baseline-parity"
 DEPLOYMENT_BASELINE_OBSERVATION_PATH = Path(
@@ -1489,6 +1493,122 @@ def aggregate_overall(components: list[HealthComponent]) -> HealthStatus:
     return HealthStatus.HEALTHY
 
 
+def evaluate_plex_monitor_component(checked_at: datetime) -> HealthComponent:
+    """Assess the existing worker's durable observation and file lifecycle."""
+    conn = get_db_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT last_seen_at, last_completed_poll_at,
+                                  completed_poll_count, last_library_scan_at,
+                                  library_scan_count, last_failure_at, last_failure_kind
+                           FROM public.plex_monitor_health WHERE singleton_id = true""")
+            worker = cur.fetchone()
+            cur.execute("""SELECT count(*), min(discovered_at),
+                                  min(started_at) FILTER (WHERE state = 'processing')
+                           FROM public.plex_download_files
+                           WHERE state IN ('queued_for_plex', 'processing')""")
+            pending_count, oldest_queued_at, oldest_processing_at = cur.fetchone()
+            cur.execute("""SELECT count(*), max(updated_at)
+                           FROM public.plex_download_files
+                           WHERE state = 'failed' AND updated_at >= %s""",
+                        (checked_at - PLEX_FAILURE_WINDOW,))
+            failed_count, last_file_failure_at = cur.fetchone()
+    finally:
+        put_db_conn(conn)
+
+    def check(id, name, status, message, observed):
+        return HealthDependencyCheck(
+            id=id, name=name, kind=HealthComponentKind.COMPOSITE,
+            status=status, message=message, observed=observed,
+        )
+
+    if worker is None:
+        poll = check('plex-monitor-poll', 'Worker poll', HealthStatus.UNKNOWN,
+                     'No worker observation has been recorded', None)
+        scans = check('plex-monitor-scans', 'Plex library scans', HealthStatus.UNKNOWN,
+                      'No worker observation has been recorded', None)
+        failure_at = None
+        failure_kind = None
+    else:
+        (seen_at, completed_at, completed_count, scan_at, scan_count,
+         failure_at, failure_kind) = worker
+        poll_age = checked_at - completed_at if completed_at else None
+        if seen_at is None:
+            poll_status = HealthStatus.UNKNOWN
+            poll_message = 'Worker liveness has not been observed'
+        elif checked_at - seen_at > PLEX_POLL_STALE_AFTER:
+            poll_status = HealthStatus.UNHEALTHY
+            poll_message = 'Worker heartbeat is stale'
+        elif poll_age is None:
+            poll_status = HealthStatus.DEGRADED
+            poll_message = 'Worker is alive but has not completed a poll'
+        elif poll_age > PLEX_QUEUE_UNHEALTHY_AFTER:
+            poll_status = HealthStatus.UNHEALTHY
+            poll_message = 'Worker is alive but has not completed a poll in six hours'
+        elif poll_age > PLEX_POLL_STALE_AFTER:
+            poll_status = HealthStatus.DEGRADED
+            poll_message = 'Worker is alive; current poll is taking longer than usual'
+        else:
+            poll_status = HealthStatus.HEALTHY
+            poll_message = 'Worker is completing polls'
+        poll = check('plex-monitor-poll', 'Worker poll', poll_status, poll_message,
+                     f'heartbeat={seen_at.isoformat() if seen_at else "never"}; '
+                     f'last={completed_at.isoformat() if completed_at else "never"}; '
+                     f'count={completed_count}')
+        scans = check('plex-monitor-scans', 'Plex library scans',
+                      HealthStatus.HEALTHY if scan_count else HealthStatus.IDLE,
+                      'Successful Plex library updates; no update is required while idle',
+                      f'last={scan_at.isoformat() if scan_at else "never"}; count={scan_count}')
+
+    recent_worker_failure = bool(failure_at and checked_at - failure_at <= PLEX_FAILURE_WINDOW)
+    latest_failure = max((value for value in (failure_at if recent_worker_failure else None,
+                                              last_file_failure_at) if value), default=None)
+    failure_status = (HealthStatus.DEGRADED if latest_failure and
+                      checked_at - latest_failure <= timedelta(hours=1)
+                      else HealthStatus.HEALTHY)
+    failures = check('plex-monitor-failures', 'Recent failures', failure_status,
+                     'Worker failure category and current failed file count in the last 24 hours',
+                     f'last={latest_failure.isoformat() if latest_failure else "none"}; '
+                     f'kind={failure_kind if recent_worker_failure else "none"}; files={failed_count}')
+
+    oldest = min((value for value in (oldest_queued_at, oldest_processing_at) if value),
+                 default=None)
+    age = checked_at - oldest if oldest else None
+    if age is None:
+        queue_status = HealthStatus.IDLE
+        queue_message = 'No queued or processing files'
+    elif age > PLEX_QUEUE_UNHEALTHY_AFTER:
+        queue_status = HealthStatus.UNHEALTHY
+        queue_message = 'File processing has remained pending over six hours'
+    elif age > PLEX_QUEUE_WARNING_AFTER:
+        queue_status = HealthStatus.DEGRADED
+        queue_message = 'File processing has remained pending over two hours'
+    else:
+        queue_status = HealthStatus.HEALTHY
+        queue_message = 'Pending file age is within the expected window'
+    queue = check('plex-monitor-queue', 'Pending file age', queue_status,
+                  queue_message,
+                  f'oldest={oldest.isoformat() if oldest else "none"}; count={pending_count}')
+
+    checks = [poll, scans, failures, queue]
+    statuses = {item.status for item in checks}
+    if HealthStatus.UNHEALTHY in statuses:
+        status = HealthStatus.UNHEALTHY
+    elif HealthStatus.DEGRADED in statuses:
+        status = HealthStatus.DEGRADED
+    elif HealthStatus.UNKNOWN in statuses:
+        status = HealthStatus.UNKNOWN
+    elif all(item.status == HealthStatus.IDLE for item in (scans, queue)):
+        status = HealthStatus.IDLE
+    else:
+        status = HealthStatus.HEALTHY
+    return _component(id='plex-monitor-worker', name='Plex Monitor Worker',
+                      group=HealthComponentGroup.MEDIA,
+                      kind=HealthComponentKind.COMPOSITE, status=status,
+                      message='Plex worker polling, library updates, failures, and pending files',
+                      checked_at=checked_at, dependencies=checks)
+
+
 def collect_service_health_snapshot() -> ServiceHealthSnapshotResponse:
     checked_at = datetime.now(timezone.utc)
     components: list[HealthComponent] = []
@@ -1558,6 +1678,17 @@ def collect_service_health_snapshot() -> ServiceHealthSnapshotResponse:
                 checked_at=checked_at,
             )
         )
+
+    try:
+        components.append(evaluate_plex_monitor_component(checked_at))
+    except Exception as exc:
+        components.append(_component(
+            id='plex-monitor-worker', name='Plex Monitor Worker',
+            group=HealthComponentGroup.MEDIA, kind=HealthComponentKind.COMPOSITE,
+            status=HealthStatus.UNKNOWN,
+            message=f'Plex worker health evaluation unavailable: {type(exc).__name__}',
+            checked_at=checked_at,
+        ))
 
     return ServiceHealthSnapshotResponse(
         success=True,

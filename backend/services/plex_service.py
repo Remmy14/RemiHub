@@ -83,6 +83,36 @@ def _execute_write(sql: str, params: tuple):
         put_db_conn(conn)
 
 
+def record_monitor_observation(*, poll_completed: bool = False,
+                               library_scans: int = 0,
+                               failure_kind: str | None = None) -> None:
+    """Record one bounded worker observation without retaining paths or errors."""
+    _execute_write(
+        """INSERT INTO public.plex_monitor_health
+           (singleton_id, last_seen_at, last_completed_poll_at,
+            completed_poll_count, last_library_scan_at, library_scan_count,
+            last_failure_at, last_failure_kind)
+           VALUES (true, CURRENT_TIMESTAMP,
+                   CASE WHEN %s THEN CURRENT_TIMESTAMP END, %s,
+                   CASE WHEN %s > 0 THEN CURRENT_TIMESTAMP END, %s,
+                   CASE WHEN %s IS NOT NULL THEN CURRENT_TIMESTAMP END, %s)
+           ON CONFLICT (singleton_id) DO UPDATE SET
+             last_seen_at = CURRENT_TIMESTAMP,
+             last_completed_poll_at = CASE WHEN %s THEN CURRENT_TIMESTAMP
+                                           ELSE plex_monitor_health.last_completed_poll_at END,
+             completed_poll_count = plex_monitor_health.completed_poll_count + %s,
+             last_library_scan_at = CASE WHEN %s > 0 THEN CURRENT_TIMESTAMP
+                                         ELSE plex_monitor_health.last_library_scan_at END,
+             library_scan_count = plex_monitor_health.library_scan_count + %s,
+             last_failure_at = CASE WHEN %s IS NOT NULL THEN CURRENT_TIMESTAMP
+                                    ELSE plex_monitor_health.last_failure_at END,
+             last_failure_kind = COALESCE(%s, plex_monitor_health.last_failure_kind)""",
+        (poll_completed, int(poll_completed), library_scans, library_scans,
+         failure_kind, failure_kind, poll_completed, int(poll_completed),
+         library_scans, library_scans, failure_kind, failure_kind),
+    )
+
+
 def submit_downloads(req: DownloadRequest) -> dict:
     urls = parse_download_urls(req.url)
     if not urls:

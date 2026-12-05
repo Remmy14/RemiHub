@@ -3,7 +3,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from backend.tasks import plex_dl_monitor as monitor
 
@@ -298,6 +298,64 @@ class PlexMonitorLifecycleTests(unittest.TestCase):
                 self.assertFalse(monitor.get_new_downloads(str(self.staging), str(self.library), "Movies"))
         self.assertTrue(source.exists())
         quarantine.assert_not_called()
+
+
+class PlexMonitorHealthLoopTests(unittest.TestCase):
+    def _run_one_poll(self, updates):
+        plex = MagicMock()
+        with patch.object(monitor, 'load_application_config', return_value={
+                'Plex Monitor': {'download_dir': '/staging', 'media_dir': '/media',
+                                 'baseurl': 'http://localhost', 'plextoken': 'test'}}), \
+             patch.object(monitor, 'PlexServer', return_value=plex), \
+             patch.object(monitor.plex_service, 'recover_processing_files'), \
+             patch.object(monitor.plex_service, 'refresh_link_inventory'), \
+             patch.object(monitor.plex_service, 'retire_missing_destination_conflicts'), \
+             patch.object(monitor, 'get_new_downloads', side_effect=updates), \
+             patch.object(monitor.threading, 'Thread'), \
+             patch.object(monitor, '_observe') as observe, \
+             patch.object(monitor.time, 'sleep', side_effect=StopIteration):
+            with self.assertRaises(StopIteration):
+                monitor.main()
+        return plex, observe
+
+    def test_idle_poll_does_not_count_library_scan(self):
+        plex, observe = self._run_one_poll([False, False])
+        plex.library.section.return_value.update.assert_not_called()
+        observe.assert_called_once_with(poll_completed=True, library_scans=0,
+                                        failure_kind=None)
+
+    def test_successful_updates_count_only_completed_library_scans(self):
+        plex, observe = self._run_one_poll([True, True])
+        self.assertEqual(plex.library.section.return_value.update.call_count, 2)
+        observe.assert_called_once_with(poll_completed=True, library_scans=2,
+                                        failure_kind=None)
+
+    def test_library_update_failure_is_recorded_without_successful_poll(self):
+        plex = MagicMock()
+        plex.library.section.return_value.update.side_effect = RuntimeError('scan failed')
+        with patch.object(monitor, 'load_application_config', return_value={
+                'Plex Monitor': {'download_dir': '/staging', 'media_dir': '/media',
+                                 'baseurl': 'http://localhost', 'plextoken': 'test'}}), \
+             patch.object(monitor, 'PlexServer', return_value=plex), \
+             patch.object(monitor.plex_service, 'recover_processing_files'), \
+             patch.object(monitor.plex_service, 'refresh_link_inventory'), \
+             patch.object(monitor.plex_service, 'retire_missing_destination_conflicts'), \
+             patch.object(monitor, 'get_new_downloads', return_value=True), \
+             patch.object(monitor.threading, 'Thread'), \
+             patch.object(monitor, '_observe') as observe:
+            with self.assertRaises(RuntimeError):
+                monitor.main()
+        observe.assert_called_once_with(library_scans=0, failure_kind='scan')
+
+    def test_heartbeat_continues_during_active_poll_and_stops_with_worker(self):
+        worker = MagicMock()
+        worker.is_alive.side_effect = [True, False]
+        stop = MagicMock()
+        stop.wait.return_value = False
+        with patch.object(monitor, '_observe') as observe:
+            monitor._heartbeat_while_worker_runs(worker, stop)
+        observe.assert_called_once_with()
+        self.assertEqual(stop.wait.call_count, 2)
 
 
 if __name__ == "__main__":

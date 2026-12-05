@@ -1229,12 +1229,14 @@ class ServiceHealthAggregationAndSafetyTests(unittest.TestCase):
             checked_at=datetime.now(timezone.utc),
         )
 
+    @patch("backend.services.service_health_service.evaluate_plex_monitor_component")
     @patch("backend.services.service_health_service.evaluate_jdownloader_component")
     @patch("backend.services.service_health_service.evaluate_deployment_baseline_parity_component")
     @patch("backend.services.service_health_service.evaluate_path_component")
     @patch("backend.services.service_health_service.evaluate_unit_component")
     def test_snapshot_includes_new_agent_services_in_component_counts(
-        self, unit_component, path_component, parity_component, jdownloader_component
+        self, unit_component, path_component, parity_component, jdownloader_component,
+        plex_component
     ):
         unit_component.side_effect = lambda definition, checked_at: HealthComponent(
             id=definition.id,
@@ -1250,6 +1252,7 @@ class ServiceHealthAggregationAndSafetyTests(unittest.TestCase):
         path_component.return_value = self.component(HealthStatus.HEALTHY)
         parity_component.return_value = self.component(HealthStatus.HEALTHY)
         jdownloader_component.return_value = self.component(HealthStatus.HEALTHY)
+        plex_component.return_value = self.component(HealthStatus.HEALTHY)
 
         snapshot = health.collect_service_health_snapshot()
 
@@ -1266,7 +1269,7 @@ class ServiceHealthAggregationAndSafetyTests(unittest.TestCase):
         )
         self.assertEqual(
             len(snapshot.components),
-            len(health.UNIT_DEFINITIONS) + len(health.PATH_DEFINITIONS) + 2,
+            len(health.UNIT_DEFINITIONS) + len(health.PATH_DEFINITIONS) + 3,
         )
         self.assertTrue(
             {

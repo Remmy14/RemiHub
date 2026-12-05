@@ -10,6 +10,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 
 # 3rd Party Imports
@@ -76,7 +77,7 @@ def _record_failure(source, exc):
         logger.exception('Unable to record processing failure for %s', source)
 
 
-def get_new_downloads(src, dest, library):
+def get_new_downloads(src, dest, library, failures=None):
     # Check for a "maintenance" flag
     if os.path.exists(BASE_DIR / 'maintenance.flg'):
         return False
@@ -104,7 +105,8 @@ def get_new_downloads(src, dest, library):
         elif os.path.isdir(os.path.join(download_dir, file)):
             # We are in a folder, process that folder first
             sub_dir = f'{download_dir}/{file}/'
-            new_files = get_new_downloads(src=sub_dir, dest=dest, library=library) or new_files
+            new_files = get_new_downloads(src=sub_dir, dest=dest, library=library,
+                                          failures=failures) or new_files
             # Next, check if it's empty and delete it
             lingerers = os.listdir(sub_dir)
             if len(lingerers) == 0:
@@ -140,13 +142,19 @@ def get_new_downloads(src, dest, library):
             continue
         except TrackingFailure as e:
             logger.error('Processing tracking failed for %s: %s', src_path, e)
+            if failures is not None:
+                failures.append('tracking')
         except MoveFailure as e:
             logger.error('Move failed for %s: %s', src_path, e)
             _record_failure(src_path, e)
+            if failures is not None:
+                failures.append('move')
         except Exception as e:
             logger.error(f'Error Processing Item: {e}')
             _record_failure(src_path, e)
             quarantine_item(src_path)
+            if failures is not None:
+                failures.append('processing')
 
     # Return whether or not we had files to move
     return new_files
@@ -467,6 +475,23 @@ def _place_without_replacement(source, destination):
             pass
 
 
+def _observe(*, poll_completed=False, library_scans=0, failure_kind=None):
+    try:
+        plex_service.record_monitor_observation(
+            poll_completed=poll_completed, library_scans=library_scans,
+            failure_kind=failure_kind)
+    except Exception:
+        logger.exception('Unable to persist Plex worker health observation')
+
+
+def _heartbeat_while_worker_runs(worker, stop):
+    """Refresh liveness while the worker is busy inside a long scan or copy."""
+    while not stop.wait(30):
+        if not worker.is_alive():
+            return
+        _observe()
+
+
 def main():
     logger.info(f'Starting Plex DL Monitor Service')
 
@@ -475,7 +500,6 @@ def main():
 
     download_dir = config['download_dir']
     media_root = config['media_dir']
-    libraries = ['TV', 'Movies', ]
     logger.info(f"Monitoring Downlaod Directory: {download_dir}")
 
     # Get an instance of our Plex server
@@ -488,6 +512,21 @@ def main():
     tv = plex.library.section('TV Shows')
     movies = plex.library.section('Movies')
 
+    stop_heartbeat = threading.Event()
+    heartbeat = threading.Thread(
+        target=_heartbeat_while_worker_runs,
+        args=(threading.current_thread(), stop_heartbeat), daemon=True)
+    heartbeat.start()
+    try:
+        _run_monitor_loop(download_dir, media_root, tv, movies)
+    finally:
+        stop_heartbeat.set()
+        heartbeat.join(timeout=1)
+
+
+def _run_monitor_loop(download_dir, media_root, tv, movies):
+    libraries = ['TV', 'Movies']
+
     recovery_pending = True
     while True:
         if recovery_pending:
@@ -496,26 +535,45 @@ def main():
                 recovery_pending = False
             except PoolAcquisitionTimeout:
                 logger.warning('Plex startup recovery will retry after database pool timeout')
+                _observe(failure_kind='recovery')
                 time.sleep(30)
                 continue
+            except Exception:
+                logger.exception('Plex startup recovery failed')
+                _observe(failure_kind='recovery')
+                raise
+        failures = []
+        library_scans = 0
         try:
             plex_service.refresh_link_inventory()
         except Exception:
             logger.exception('Unable to refresh JD2 link inventory')
+            failures.append('inventory')
         try:
             plex_service.retire_missing_destination_conflicts()
         except Exception:
             logger.exception('Unable to inspect destination conflicts')
-        for library in libraries:
-            src_dir = f"{download_dir}/{library}"
-            new_files = get_new_downloads(src=src_dir, dest=media_root, library=library)
+            failures.append('conflict_inspection')
+        try:
+            for library in libraries:
+                src_dir = f"{download_dir}/{library}"
+                new_files = get_new_downloads(src=src_dir, dest=media_root,
+                                              library=library, failures=failures)
 
-            # If we had new files, we need to scan the library
-            if new_files:
-                if library == 'TV':
-                    tv.update()
-                elif library == 'Movies':
-                    movies.update()
+                # Count only Plex library updates that actually completed.
+                if new_files:
+                    if library == 'TV':
+                        tv.update()
+                    elif library == 'Movies':
+                        movies.update()
+                    library_scans += 1
+        except Exception:
+            logger.exception('Plex worker scan failed')
+            _observe(library_scans=library_scans, failure_kind='scan')
+            raise
+
+        _observe(poll_completed=True, library_scans=library_scans,
+                 failure_kind=failures[-1] if failures else None)
 
         time.sleep(30)
 
