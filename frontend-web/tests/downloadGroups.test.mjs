@@ -150,6 +150,17 @@ test("request failure affects only logical groups with attributable failed files
   assert.equal(unassigned[0].section, "active");
 });
 
+test("a linked destination conflict is Attention even for legacy requests", () => {
+  const [group] = groupDownloads([request(1, [file(1, "Film.mkv", "film")], {
+    legacy: true, state: "failed", processing_files: [
+      { id: 10, link_id: 1, state: "failed", outcome: "destination_conflict",
+        error: "Destination already exists" },
+    ],
+  })]);
+  assert.equal(group.section, "attention");
+  assert.match(group.status, /Destination conflict/);
+});
+
 test("mixed request completes only the package with attributable Plex results", () => {
   const finishedAt = "2026-11-15T01:00:00Z";
   const groups = groupDownloads([request(1, [

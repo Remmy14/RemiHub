@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import { downloadsApi } from "./api/downloadsApi";
-import type { DownloadRequest, SubmissionResponse } from "./api/downloadsApi";
+import type { DestinationConflict, DownloadRequest, SubmissionResponse } from "./api/downloadsApi";
 import { groupDownloads } from "./downloadGroups";
 import type { LogicalDownload } from "./downloadGroups";
 
@@ -101,7 +101,20 @@ function Panel({ title, count, children }: { title: string; count: number; child
   </section>;
 }
 
+function ConflictCard({ conflict }: { conflict: DestinationConflict }) {
+  return <article className="min-w-0 rounded-xl border border-red-200 bg-white p-4 shadow-sm md:p-5">
+    <h3 className="break-words text-base font-bold text-red-900">Destination conflict · Needs attention</h3>
+    <p className="mt-2 text-sm text-slate-700">Review both files manually. Plex Monitor will not select, overwrite, or move either conflicting file.</p>
+    <dl className="mt-3 space-y-2 text-sm text-slate-700">
+      <div><dt className="font-semibold">Processing file</dt><dd className="break-all">{safeText(conflict.source_path)}</dd></div>
+      <div><dt className="font-semibold">Occupied destination</dt><dd className="break-all">{safeText(conflict.destination_path)}</dd></div>
+      <div><dt className="font-semibold">Last observed</dt><dd>{dateText(conflict.updated_at)}</dd></div>
+    </dl>
+  </article>;
+}
+
 function group(item: DownloadRequest): "active" | "processing" | "completed" | "attention" | "legacy" {
+  if (item.processing_files?.some((file) => file.outcome === "destination_conflict")) return "attention";
   if (item.legacy) return "legacy";
   if (item.state === "completed") return completionTime(item) === null ? "attention" : "completed";
   if (item.submission_outcome === "failed" || item.submission_outcome === "unknown" || item.state === "failed" || item.state === "unavailable") return "attention";
@@ -125,7 +138,8 @@ function RequestCard({ item, expanded, detail, detailLoading, detailError, onTog
 }) {
   const shown = expanded && detail?.request_id === item.request_id ? detail : item;
   const destinations = destinationNames(shown);
-  const state = shown.legacy ? "Historical status unknown" : shown.state === "completed" && completionTime(shown) === null ? "Completion time unavailable" : labels[shown.state] || "Status unavailable";
+  const hasConflict = shown.processing_files?.some((file) => file.outcome === "destination_conflict");
+  const state = hasConflict ? "Destination conflict · Needs attention" : shown.legacy ? "Historical status unknown" : shown.state === "completed" && completionTime(shown) === null ? "Completion time unavailable" : labels[shown.state] || "Status unavailable";
   return <article className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:p-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 flex-1">
@@ -138,6 +152,7 @@ function RequestCard({ item, expanded, detail, detailLoading, detailError, onTog
     {group(shown) === "processing" && <p className="mt-3 text-sm text-amber-900">Transfer may be complete; Plex placement is awaiting verification.{shown.state === "waiting_for_extraction" && " Archive outputs are not yet resolved."}</p>}
     {group(shown) === "completed" && <p className="mt-3 text-sm text-slate-700">Plex completed {dateText(shown.completed_at)} · {shown.completed_file_count} processed file(s). {destinations.length > 0 && `Destinations: ${destinations.join(", ")}`}</p>}
     {group(shown) === "legacy" && <p className="mt-3 text-sm text-slate-700">Legacy request; final outcome unknown.</p>}
+    {hasConflict && <p className="mt-3 text-sm text-red-900">Review the occupied destination and processing file manually. Plex Monitor will not choose or overwrite either file.</p>}
     {shown.state === "completed" && group(shown) === "attention" && <p className="mt-3 text-sm text-amber-900">Plex completion cannot be dated or verified from this record.</p>}
     {(shown.failure || shown.submission_outcome === "unknown" || shown.truncated) && <p role="alert" className="mt-3 break-words rounded-md bg-amber-50 p-2 text-sm text-amber-900">{shown.failure ? safeText(shown.failure) : shown.submission_outcome === "unknown" ? "Submission outcome is uncertain. Check JDownloader before submitting again." : "JD2 results were truncated; live status may be incomplete."}</p>}
     <button type="button" aria-expanded={expanded} onClick={onToggle} className="mt-4 rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-slate-50">{expanded ? "Hide details" : "View details and files"}</button>
@@ -176,6 +191,7 @@ function GroupCard({ item, expanded, onToggle }: { item: LogicalDownload; expand
     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600"><span>Speed: {item.download_speed === null ? "Unknown" : `${sizeText(item.download_speed)}/s`}</span><span>ETA: {etaText(item.eta)}</span>{item.completed_at && <span>Plex completed {dateText(item.completed_at)}</span>}</div>
     {item.truncated && <p role="alert" className="mt-3 rounded-md bg-amber-50 p-2 text-sm text-amber-900">Live JD2 inventory is incomplete or unavailable. Some files show their last observed status; aggregate progress is unknown.</p>}
     {item.section === "legacy" && <p className="mt-3 text-sm text-slate-700">Legacy request; final outcome is unknown.</p>}
+    {item.status.startsWith("Destination conflict") && <p className="mt-3 text-sm text-red-900">Review both files manually. Plex Monitor will not choose or overwrite either file.</p>}
     {processingErrors.length > 0 && <p role="alert" className="mt-3 rounded-md bg-red-50 p-2 text-sm text-red-800">{processingErrors.map(safeText).join(" · ")}</p>}
     <button type="button" aria-expanded={expanded} onClick={onToggle} className="mt-4 rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-slate-50">{expanded ? "Hide files" : `View ${item.entries.length} file(s)`}</button>
     {expanded && <div className="mt-4 space-y-4 border-t border-slate-200 pt-4 text-sm text-slate-700">
@@ -222,6 +238,7 @@ function GroupCard({ item, expanded, onToggle }: { item: LogicalDownload; expand
 
 export default function DownloadsScreen() {
   const [pages, setPages] = useState<Map<number, DownloadRequest[]>>(new Map());
+  const [conflicts, setConflicts] = useState<DestinationConflict[]>([]);
   const pagesRef = useRef<Map<number, DownloadRequest[]>>(new Map());
   const [available, setAvailable] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -282,9 +299,16 @@ export default function DownloadsScreen() {
         if (!offsets && response.data.length < PAGE_SIZE) break;
         offset = offsets ? offset + 1 : offset + PAGE_SIZE;
       }
+      const activeConflicts: DestinationConflict[] = [];
+      for (let conflictOffset = 0; ; conflictOffset += 100) {
+        const response = await downloadsApi.conflicts(conflictOffset, controller.signal);
+        activeConflicts.push(...response.data);
+        if (response.data.length < 100) break;
+      }
       if (controller.signal.aborted) return;
       pagesRef.current = next;
       setPages(next);
+      setConflicts(activeConflicts);
       setAvailable(jd2Available);
       setHistoryNow(Date.now());
       setError(null);
@@ -376,6 +400,7 @@ export default function DownloadsScreen() {
     attention: cards.filter((item) => sectionOf(item) === "attention"),
     legacy: showLegacy ? cards.filter((item) => sectionOf(item) === "legacy") : [],
   };
+  const unassociatedConflicts = conflicts.filter((conflict) => conflict.request_id === null);
   const completedPages = Math.ceil(sections.completed.length / PAGE_SIZE);
   const shownHistoryPage = Math.min(historyPage, Math.max(0, completedPages - 1));
   const legacyPages = Math.ceil(sections.legacy.length / PAGE_SIZE);
@@ -397,10 +422,10 @@ export default function DownloadsScreen() {
       <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={showLegacy} onChange={(event) => { setShowLegacy(event.target.checked); setLegacyPage(0); if (!event.target.checked && sectionFilter === "legacy") setSectionFilter("all"); }} />Show Legacy History</label>
     </div>
     <p className="text-xs text-slate-600">History counts reflect scanned requests. The scan covers up to 10,025 recent submissions; older Plex completions or legacy requests may be outside this range.</p>
-    {!loading && requests.length === 0 && !error && <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">No download requests yet. Use Add Download to submit one.</p>}
+    {!loading && requests.length === 0 && unassociatedConflicts.length === 0 && !error && <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">No download requests yet. Use Add Download to submit one.</p>}
     {(sectionFilter === "all" || sectionFilter === "active") && <Panel title="Active Downloads" count={sections.active.length}>{renderCards(sections.active)}</Panel>}
     {(sectionFilter === "all" || sectionFilter === "processing") && <Panel title="Processing Queue" count={sections.processing.length}>{renderCards(sections.processing)}</Panel>}
-    {(sectionFilter === "all" || sectionFilter === "attention") && <Panel title="Failed or Attention Required" count={sections.attention.length}>{renderCards(sections.attention)}</Panel>}
+    {(sectionFilter === "all" || sectionFilter === "attention") && <Panel title="Failed or Attention Required" count={sections.attention.length + unassociatedConflicts.length}><div className="grid gap-3 lg:grid-cols-2">{unassociatedConflicts.map((conflict) => <ConflictCard key={conflict.id} conflict={conflict} />)}</div>{renderCards(sections.attention)}</Panel>}
     {(sectionFilter === "all" || sectionFilter === "completed") && <Panel title="Verified Plex Completions" count={sections.completed.length}>{renderCards(sections.completed.slice(shownHistoryPage * PAGE_SIZE, (shownHistoryPage + 1) * PAGE_SIZE))}{completedPages > 1 && <nav aria-label="Completed history pages" className="flex items-center gap-3"><button type="button" disabled={shownHistoryPage === 0} onClick={() => setHistoryPage(shownHistoryPage - 1)} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm disabled:opacity-50">Previous</button><span className="text-sm">Page {shownHistoryPage + 1} of {completedPages}</span><button type="button" disabled={shownHistoryPage + 1 >= completedPages} onClick={() => setHistoryPage(shownHistoryPage + 1)} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm disabled:opacity-50">Next</button></nav>}</Panel>}
     {showLegacy && (sectionFilter === "all" || sectionFilter === "legacy") && <Panel title="Legacy History — Outcome Unknown" count={sections.legacy.length}>{renderCards(sections.legacy.slice(shownLegacyPage * PAGE_SIZE, (shownLegacyPage + 1) * PAGE_SIZE))}{legacyPages > 1 && <nav aria-label="Legacy history pages" className="flex items-center gap-3"><button type="button" disabled={shownLegacyPage === 0} onClick={() => setLegacyPage(shownLegacyPage - 1)} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm disabled:opacity-50">Previous</button><span className="text-sm">Page {shownLegacyPage + 1} of {legacyPages}</span><button type="button" disabled={shownLegacyPage + 1 >= legacyPages} onClick={() => setLegacyPage(shownLegacyPage + 1)} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm disabled:opacity-50">Next</button></nav>}</Panel>}
   </main>;

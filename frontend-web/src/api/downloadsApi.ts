@@ -80,6 +80,22 @@ export type DownloadDetail = {
   jd2_available: boolean;
 };
 
+export type DestinationConflict = {
+  id: string;
+  request_id: string | null;
+  source_path: string;
+  destination_path: string;
+  error: string;
+  updated_at: string;
+};
+
+export type DestinationConflictList = {
+  success: boolean;
+  data: DestinationConflict[];
+  limit: number;
+  offset: number;
+};
+
 export type SubmissionResult = {
   request_id: string;
   jd2_job_id: string | number | null;
@@ -95,6 +111,14 @@ export type SubmissionResponse = {
 };
 
 export const downloadsApi = {
+  conflicts: async (offset: number, signal?: AbortSignal) => {
+    const result = await apiRequest<DestinationConflictList>(
+      `/plex/destination-conflicts?limit=100&offset=${offset}`,
+      { cache: "no-store", signal },
+    );
+    if (!result.success || !Array.isArray(result.data)) throw new Error("Unable to load destination conflicts.");
+    return result;
+  },
   list: async (offset: number, signal?: AbortSignal) => {
     const result = await apiRequest<DownloadList>(
       `/plex/downloads?limit=25&offset=${offset}`,

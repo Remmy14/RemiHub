@@ -1,3 +1,4 @@
+import json
 import os
 import math
 import re
@@ -928,7 +929,8 @@ def _maybe_complete(cur, request_id: str):
 
 
 def record_file_state(source: str, state: str, *, destination: str | None = None,
-                      error: str | None = None, source_size: int | None = None) -> dict:
+                      error: str | None = None, source_size: int | None = None,
+                      outcome: str | None = None, conflict_snapshot: dict | None = None) -> dict:
     """Persist a file transition; ownership requires one exact job-linked path."""
     source = str(Path(source).resolve())
     with _transaction() as cur:
@@ -970,13 +972,15 @@ def record_file_state(source: str, state: str, *, destination: str | None = None
         if state != previous or destination != old_destination or error is not None:
             cur.execute("""UPDATE public.plex_download_files SET state = %s,
                 destination_path = COALESCE(%s, destination_path),
-                source_size = COALESCE(source_size, %s), error = %s,
-                outcome = %s, updated_at = CURRENT_TIMESTAMP,
+                source_size = COALESCE(%s, source_size), error = %s,
+                outcome = %s, conflict_snapshot = %s, updated_at = CURRENT_TIMESTAMP,
                 started_at = CASE WHEN %s = 'processing' THEN COALESCE(started_at, CURRENT_TIMESTAMP)
                                   ELSE started_at END,
                 completed_at = CASE WHEN %s = 'completed' THEN CURRENT_TIMESTAMP ELSE NULL END
-                WHERE id = %s""", (state, destination, source_size, error, state, state, state, file_id))
-            if state != previous:
+                WHERE id = %s""", (state, destination, source_size, error, outcome or state,
+                                  json.dumps(conflict_snapshot) if conflict_snapshot else None,
+                                  state, state, file_id))
+            if state != previous or outcome == 'destination_conflict':
                 cur.execute("""INSERT INTO public.plex_download_events
                     (request_id, file_id, state, detail) VALUES (%s, %s, %s, %s)""",
                     (request_id, file_id, state, error))
@@ -984,6 +988,45 @@ def record_file_state(source: str, state: str, *, destination: str | None = None
             _maybe_complete(cur, str(request_id))
     return {"id": file_id, "request_id": request_id, "completed": state == "completed",
             "destination": destination or old_destination}
+
+
+def read_destination_conflict(source: str) -> dict | None:
+    """Read only the current conflict for a staging path; no JD2 ownership inference."""
+    with _transaction() as cur:
+        cur.execute("""SELECT destination_path, conflict_snapshot
+                       FROM public.plex_download_files
+                       WHERE source_path = %s
+                       ORDER BY discovered_at DESC, id DESC LIMIT 1""",
+                    (str(Path(source).resolve()),))
+        row = cur.fetchone()
+    return {"destination": row[0], "snapshot": row[1]} if row and row[1] else None
+
+
+def list_destination_conflicts(limit: int = 25, offset: int = 0) -> dict:
+    with _transaction() as cur:
+        cur.execute("""SELECT id, request_id, source_path, destination_path, error, updated_at
+                       FROM public.plex_download_files
+                       WHERE outcome = 'destination_conflict'
+                       ORDER BY updated_at DESC, id DESC LIMIT %s OFFSET %s""", (limit, offset))
+        rows = cur.fetchall()
+    return {"success": True, "data": [
+        {"id": str(id), "request_id": str(request_id) if request_id else None,
+         "source_path": source, "destination_path": destination, "error": error,
+         "updated_at": updated_at.isoformat()} for id, request_id, source, destination, error, updated_at in rows
+    ], "limit": limit, "offset": offset}
+
+
+def retire_missing_destination_conflicts():
+    """A vanished source cannot be retried and is no longer an active collision."""
+    with _transaction() as cur:
+        cur.execute("""SELECT id, source_path FROM public.plex_download_files
+                       WHERE outcome = 'destination_conflict'""")
+        for file_id, source in cur.fetchall():
+            if not Path(source).exists():
+                cur.execute("""UPDATE public.plex_download_files
+                               SET outcome = 'failed', error = 'Conflicting source is missing',
+                                   conflict_snapshot = NULL, updated_at = CURRENT_TIMESTAMP
+                               WHERE id = %s AND outcome = 'destination_conflict'""", (file_id,))
 
 
 def recover_processing_files():

@@ -1,5 +1,6 @@
 # Python Imports
 from datetime import datetime
+import errno
 import logging
 from logging.handlers import RotatingFileHandler
 import os
@@ -8,6 +9,7 @@ from random import randint
 import re
 import shutil
 import sys
+import tempfile
 import time
 
 # 3rd Party Imports
@@ -38,6 +40,22 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent  # /opt/remihub
 
 class MoveFailure(OSError):
     """A move failed; leave its source in staging for a later retry."""
+
+
+class UnchangedConflict(Exception):
+    """The same occupied destination was already reported."""
+
+
+class AlreadyCompleted(Exception):
+    """A previously placed file needs no further transition."""
+
+
+class SourceRetained(Exception):
+    """Placement succeeded, but the original staging path could not be retired."""
+
+
+class PlacementRetained(SourceRetained):
+    """A newly placed file needs a Plex scan, with its staging source retained."""
 
 
 class TrackingFailure(RuntimeError):
@@ -75,6 +93,8 @@ def get_new_downloads(src, dest, library):
     new_files = False
 
     for file in files:
+        if file.startswith('.plex-source-') and os.path.isdir(os.path.join(download_dir, file)):
+            continue
         enc_file = f'{download_dir}/{file}.encrypted'
         if any(file.endswith(s) for s in ignores):
             continue
@@ -101,11 +121,6 @@ def get_new_downloads(src, dest, library):
         logger.info(f"Migrating {library}: {file}")
         src_path = os.path.join(f'{download_dir}/{file}')
         try:
-            size = os.path.getsize(src_path)
-            prior = _record(src_path, 'queued_for_plex', source_size=size)
-            if prior['completed']:
-                continue
-            _record(src_path, 'processing', source_size=size)
             if library == 'TV':
                 moved = process_tv(item_path=src_path, dest=dest)
                 new_files = bool(moved) or new_files
@@ -118,6 +133,11 @@ def get_new_downloads(src, dest, library):
             if not moved:
                 raise ValueError('Media naming did not produce a destination')
             _record(src_path, 'completed', destination=moved)
+        except PlacementRetained:
+            new_files = True
+            continue
+        except (UnchangedConflict, AlreadyCompleted, SourceRetained):
+            continue
         except TrackingFailure as e:
             logger.error('Processing tracking failed for %s: %s', src_path, e)
         except MoveFailure as e:
@@ -267,17 +287,184 @@ def move_file(source, dest, new_name, library, series=None, season=None):
     # Append our pre-calculated new name to the destination directory
     dest = f'{dest}/{new_name}'
     logger.info(f'Moving {source} ==> {dest}')
-    if os.path.exists(dest):
-        raise MoveFailure(f'Destination already exists: {dest}')
+    if os.path.lexists(dest):
+        if _same_file(source, dest):
+            raise AlreadyCompleted()
+        try:
+            prior = plex_service.read_destination_conflict(source)
+        except Exception as exc:
+            raise TrackingFailure(str(exc)) from exc
+        if prior and prior['destination'] == dest and isinstance(prior['snapshot'], dict) and prior['snapshot'].get('placement_receipt'):
+            snapshot = prior['snapshot']
+            try:
+                if snapshot['source'] == _file_identity(source) and snapshot['destination'] == _file_identity(dest):
+                    raise SourceRetained()
+            except OSError as exc:
+                raise MoveFailure(f'Placement receipt state changed: {dest}') from exc
+        _record_destination_conflict(source, dest)
+        raise UnchangedConflict()
     size = os.path.getsize(source)
+    prior = _record(source, 'queued_for_plex', source_size=size)
+    if prior['completed']:
+        raise AlreadyCompleted()
     _record(source, 'processing', destination=dest, source_size=size)
     try:
-        shutil.move(source, dest)
+        source_retired = _place_without_replacement(source, dest)
+    except FileExistsError:
+        _record_destination_conflict(source, dest)
+        raise UnchangedConflict()
     except Exception as e:
         raise MoveFailure(f'Unable to move {source} to {dest}: {e}') from e
-    if not os.path.isfile(dest) or os.path.getsize(dest) != size or os.path.exists(source):
+    if not os.path.isfile(dest) or os.path.getsize(dest) != size:
         raise MoveFailure(f'Destination could not be verified: {dest}')
+    if not source_retired:
+        snapshot = {'placement_receipt': True, 'source': _file_identity(source),
+                    'destination': _file_identity(dest)}
+        _record(source, 'failed', destination=dest, source_size=size,
+                error='Plex placement verified; staging source retained after removal failure',
+                outcome='placement_source_retained', conflict_snapshot=snapshot)
+        raise PlacementRetained()
     return dest
+
+
+def _file_identity(path):
+    stat = os.lstat(path)
+    return [stat.st_dev, stat.st_ino, stat.st_mode, stat.st_size,
+            stat.st_mtime_ns, stat.st_ctime_ns]
+
+
+def _same_file(source, destination):
+    try:
+        left, right = os.lstat(source), os.lstat(destination)
+    except OSError:
+        return False
+    return (left.st_dev, left.st_ino) == (right.st_dev, right.st_ino)
+
+
+def _record_destination_conflict(source, destination):
+    try:
+        snapshot = {'source': _file_identity(source), 'destination': _file_identity(destination)}
+    except OSError as exc:
+        # A path changed during inspection; leave the source for another scan.
+        raise MoveFailure(f'Destination state changed during inspection: {destination}') from exc
+    try:
+        prior = plex_service.read_destination_conflict(source)
+    except Exception as exc:
+        raise TrackingFailure(str(exc)) from exc
+    if prior == {'destination': destination, 'snapshot': snapshot}:
+        return
+    _record(source, 'failed', destination=destination, source_size=snapshot['source'][3],
+            error=f'Destination already exists: {destination}', outcome='destination_conflict',
+            conflict_snapshot=snapshot)
+
+
+def _place_without_replacement(source, destination):
+    """Reserve the target exclusively; retain the source until placement verifies."""
+    source_identity = _file_identity(source)
+    try:
+        os.link(source, destination)
+        # Creating the hard link changes the source inode's ctime.
+        linked_identity = _file_identity(source)
+        if (linked_identity[:2] != source_identity[:2]
+                or _file_identity(destination)[:2] != linked_identity[:2]):
+            raise MoveFailure(f'Source changed during placement; source retained: {source}')
+        source_identity = linked_identity
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        temporary = None
+        temporary_identity = None
+        published = False
+        temporary_cleanup_uncertain = False
+        try:
+            with open(source, 'rb') as input_file, tempfile.NamedTemporaryFile(
+                    mode='wb', dir=os.path.dirname(destination),
+                    prefix=f'.{Path(destination).name}.plex-', delete=False) as output_file:
+                temporary = output_file.name
+                temporary_identity = (os.fstat(output_file.fileno()).st_dev,
+                                      os.fstat(output_file.fileno()).st_ino)
+                shutil.copyfileobj(input_file, output_file)
+            current = os.lstat(temporary)
+            if (current.st_dev, current.st_ino) != temporary_identity:
+                raise MoveFailure(f'Temporary output changed; media retained: {temporary}')
+            if (_file_identity(source) != source_identity
+                    or current.st_size != source_identity[3]):
+                raise MoveFailure(f'Source changed during copy: {source}')
+            # shutil.move used copy2 across filesystems, including its mode and
+            # other supported metadata. Restore those before publishing the copy.
+            shutil.copystat(source, temporary)
+            current = os.lstat(temporary)
+            if (current.st_dev, current.st_ino) != temporary_identity:
+                raise MoveFailure(f'Temporary output changed; media retained: {temporary}')
+            # The temporary copy is complete on the target filesystem. link()
+            # reserves the final name atomically and fails if another file owns it.
+            os.link(temporary, destination)
+            published = True
+            current = os.lstat(destination)
+            if (current.st_dev, current.st_ino) != temporary_identity:
+                raise MoveFailure(f'Destination changed during placement; source retained: {source}')
+        finally:
+            if temporary and not os.path.lexists(temporary):
+                temporary_cleanup_uncertain = True
+            elif temporary:
+                try:
+                    current = os.lstat(temporary)
+                    if temporary_identity and (current.st_dev, current.st_ino) == temporary_identity:
+                        os.unlink(temporary)
+                    else:
+                        temporary_cleanup_uncertain = True
+                except OSError:
+                    temporary_cleanup_uncertain = True
+        if published and temporary_cleanup_uncertain:
+            return False
+    if not os.path.isfile(destination) or os.path.getsize(destination) != source_identity[3]:
+        raise MoveFailure(f'Destination could not be verified: {destination}')
+    destination_identity = _file_identity(destination)
+    if _file_identity(source) != source_identity:
+        raise MoveFailure(f'Source changed after placement; source retained: {source}')
+    try:
+        holder = tempfile.mkdtemp(prefix='.plex-source-', dir=os.path.dirname(source))
+    except OSError:
+        return False
+    held = os.path.join(holder, 'held')
+    try:
+        try:
+            os.rename(source, held)
+        except OSError:
+            if _file_identity(source)[:5] != source_identity[:5]:
+                raise MoveFailure(f'Source changed after placement; source retained: {source}')
+            return False
+        # rename() itself changes ctime; compare the remaining identity/state.
+        try:
+            unchanged = (_file_identity(held)[:5] == source_identity[:5]
+                         and _file_identity(destination)[:5] == destination_identity[:5])
+        except OSError:
+            unchanged = False
+        if not unchanged:
+            try:
+                os.link(held, source)
+            except FileExistsError:
+                pass
+            except OSError as exc:
+                raise MoveFailure(f'Source changed during placement; retained at {held}') from exc
+            raise MoveFailure(f'Source or destination changed during placement; media retained: {held}')
+        try:
+            os.unlink(held)
+        except OSError:
+            try:
+                os.link(held, source)
+            except FileExistsError:
+                pass
+            except OSError as exc:
+                raise MoveFailure(f'Source removal failed; media retained at {held}') from exc
+            return False
+        return True
+    finally:
+        try:
+            os.rmdir(holder)
+        except OSError:
+            # The held file may be the only safe copy of a concurrent replacement.
+            pass
 
 
 def main():
@@ -315,6 +502,10 @@ def main():
             plex_service.refresh_link_inventory()
         except Exception:
             logger.exception('Unable to refresh JD2 link inventory')
+        try:
+            plex_service.retire_missing_destination_conflicts()
+        except Exception:
+            logger.exception('Unable to inspect destination conflicts')
         for library in libraries:
             src_dir = f"{download_dir}/{library}"
             new_files = get_new_downloads(src=src_dir, dest=media_root, library=library)

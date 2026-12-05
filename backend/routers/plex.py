@@ -43,6 +43,11 @@ def get_downloads(limit: int = Query(10, ge=1, le=25), offset: int = Query(0, ge
     return plex_service.get_downloads(limit, offset)
 
 
+@router.get("/destination-conflicts", dependencies=[Depends(require_current_principal)])
+def get_destination_conflicts(limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0)):
+    return plex_service.list_destination_conflicts(limit, offset)
+
+
 @router.get("/downloads/{request_id}", dependencies=[Depends(require_current_principal)])
 def get_download(request_id: uuid.UUID):
     result = plex_service.get_downloads(limit=1, request_id=str(request_id))
