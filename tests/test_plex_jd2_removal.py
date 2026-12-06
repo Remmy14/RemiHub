@@ -112,11 +112,15 @@ class JD2RemovalTests(unittest.TestCase):
             self.authorization
         )
 
-    @patch.object(jd2, "get_current_state", side_effect=["IDLE", "IDLE"])
+    @patch.object(
+        jd2,
+        "get_current_state",
+        side_effect=["STOPPED_STATE", "STOPPED_STATE"],
+    )
     @patch.object(jd2, "is_collecting", side_effect=[False, False])
     @patch.object(jd2, "query_download_inventory_page", return_value=[])
     @patch.object(jd2, "query_linkgrabber_inventory_page", return_value=[])
-    def test_complete_inventory_reads_both_unfiltered_lists(
+    def test_complete_inventory_accepts_stopped_state_and_reads_both_lists(
         self, grabbed, downloads, collecting, state,
     ):
         inventory = read_complete_inventory()

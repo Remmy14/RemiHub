@@ -7,6 +7,15 @@ from backend.services import jdownloader_api_service as jd2
 
 class JDownloaderRemovalAPITests(unittest.TestCase):
 
+    def test_explicit_stopped_controller_states_are_idle_only(self):
+        for state in ("IDLE", "STOPPED_STATE"):
+            with self.subTest(state=state):
+                self.assertTrue(jd2.is_download_controller_idle(state))
+
+        for state in ("RUNNING", "STOPPING_STATE", None, "unexpected"):
+            with self.subTest(state=state):
+                self.assertFalse(jd2.is_download_controller_idle(state))
+
     @patch.object(jd2, "_call", return_value=True)
     def test_removal_targets_only_explicit_link_ids(self, call):
         self.assertTrue(jd2.remove_links_only([12, 34]))

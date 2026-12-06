@@ -98,7 +98,7 @@ def read_complete_inventory() -> JD2Inventory:
     state_before = jd2.get_current_state()
     collecting_before = jd2.is_collecting()
 
-    if state_before != "IDLE" or collecting_before is not False:
+    if not jd2.is_download_controller_idle(state_before) or collecting_before is not False:
         return JD2Inventory((), (), collecting_before, False)
 
     downloads = read_all("downloads")
@@ -114,8 +114,8 @@ def read_complete_inventory() -> JD2Inventory:
             or collecting_after is not False
         ),
         controller_idle=(
-            state_before == "IDLE"
-            and state_after == "IDLE"
+            jd2.is_download_controller_idle(state_before)
+            and jd2.is_download_controller_idle(state_after)
         ),
     )
 

@@ -173,7 +173,7 @@ def _query_all(kind):
 
 
 def _require_idle():
-    if jd2.get_current_state() != "IDLE":
+    if not jd2.is_download_controller_idle(jd2.get_current_state()):
         raise HistoricalImportError(
             "JD2 must be idle during historical export"
         )

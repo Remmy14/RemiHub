@@ -198,6 +198,15 @@ def get_current_state():
     return _call("downloadcontroller/getCurrentState")
 
 
+def is_download_controller_idle(state: object) -> bool:
+    """Return whether JD2 reports a non-running download controller.
+
+    JD2 versions report the quiescent controller as either ``IDLE`` or
+    ``STOPPED_STATE``. Unknown values remain active/unsafe by default.
+    """
+    return isinstance(state, str) and state in ("IDLE", "STOPPED_STATE")
+
+
 def get_version():
     version = _call("jd/getVersion")
     if version is None or version == "":

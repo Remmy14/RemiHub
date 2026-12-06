@@ -242,7 +242,7 @@ def build_runtime(state):
         # Only touch them while JD2 confirms downloads, crawling, and
         # extraction are idle. Managed UUID directories are separately
         # excluded by MediaProcessor's manual traversal.
-        if jd2.get_current_state() != "IDLE":
+        if not jd2.is_download_controller_idle(jd2.get_current_state()):
             raise RuntimeError("JD2 download controller is active")
 
         if jd2.is_collecting() is not False:
@@ -253,14 +253,14 @@ def build_runtime(state):
         if not isinstance(queue, list) or queue:
             raise RuntimeError("JD2 extraction is active")
 
-        if jd2.get_current_state() != "IDLE":
+        if not jd2.is_download_controller_idle(jd2.get_current_state()):
             raise RuntimeError("JD2 became active during manual staging check")
 
     def reconcile_completed_submission(submission_id):
         # Link removal is an operator-visible JD2 mutation. Defer it while
         # the controller is active or the LinkGrabber is collecting.
         if (
-            jd2.get_current_state() != "IDLE"
+            not jd2.is_download_controller_idle(jd2.get_current_state())
             or jd2.is_collecting() is not False
         ):
             return None
