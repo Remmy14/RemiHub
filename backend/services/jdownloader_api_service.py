@@ -6,7 +6,7 @@ import math
 import requests
 
 
-API_ROOT = "http://127.0.0.1:3128"
+DEFAULT_API_PORT = 3128
 MAX_TIMEOUT = 10.0
 MAX_QUERY_RESULTS = 200
 
@@ -26,6 +26,23 @@ class JDownloaderProbeError(JDownloaderError):
         self.status_code = status_code
 
 
+def _api_root() -> str:
+    raw_port = os.getenv(
+        "REMIHUB_JD2_LOCAL_PORT",
+        str(DEFAULT_API_PORT),
+    )
+
+    if not raw_port.isascii() or not raw_port.isdecimal():
+        raise JDownloaderError("Invalid local JDownloader API port")
+
+    port = int(raw_port)
+
+    if not 1 <= port <= 65535:
+        raise JDownloaderError("Invalid local JDownloader API port")
+
+    return f"http://127.0.0.1:{port}"
+
+
 def _timeout() -> float:
     try:
         value = float(os.getenv("REMIHUB_JD2_TIMEOUT_SECONDS", "3"))
@@ -42,7 +59,7 @@ def _call(path: str, *params):
         with requests.Session() as session:
             session.trust_env = False  # Never route localhost through an environment proxy.
             response = session.post(
-                f"{API_ROOT}/{path}", json={"params": list(params)},
+                f"{_api_root()}/{path}", json={"params": list(params)},
                 timeout=_timeout(), allow_redirects=False,
             )
             if 300 <= response.status_code < 400:
@@ -194,7 +211,7 @@ def probe_version() -> int:
         with requests.Session() as session:
             session.trust_env = False
             response = session.get(
-                f"{API_ROOT}/jd/version", timeout=_timeout(), allow_redirects=False,
+                f"{_api_root()}/jd/version", timeout=_timeout(), allow_redirects=False,
             )
             if 300 <= response.status_code < 400:
                 raise JDownloaderProbeError("redirect")

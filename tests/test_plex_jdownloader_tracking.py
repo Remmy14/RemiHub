@@ -42,6 +42,26 @@ class JDownloaderClientTests(unittest.TestCase):
         )
         session.post.assert_not_called()
 
+    @patch.dict(os.environ, {"REMIHUB_JD2_LOCAL_PORT": "3129"})
+    def test_local_api_port_can_select_an_isolated_loopback_jd2(self):
+        session = self.probe_session(payload={"data": 48637})
+        with patch.object(requests, "Session", return_value=session):
+            self.assertEqual(jd2.probe_version(), 48637)
+
+        self.assertEqual(
+            session.get.call_args.args[0],
+            "http://127.0.0.1:3129/jd/version",
+        )
+
+    def test_local_api_port_rejects_invalid_values(self):
+        for port in ("0", "65536", "3128;127.0.0.1", "example.com", "-1"):
+            with self.subTest(port=port), patch.dict(
+                os.environ,
+                {"REMIHUB_JD2_LOCAL_PORT": port},
+            ):
+                with self.assertRaises(jd2.JDownloaderError):
+                    jd2._api_root()
+
     def test_version_probe_classifies_connection_refused_and_timeout(self):
         for failure, reason in (
             (requests.ConnectionError("connection refused"), "connection_failure"),
