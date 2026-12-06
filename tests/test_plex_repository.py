@@ -176,6 +176,47 @@ class RepositoryUnitTests(unittest.TestCase):
         conn.rollback.assert_called_once()
         release.assert_called_once_with(conn)
 
+    def test_list_legacy_requests_projects_android_response_shape(self):
+        cursor = Mock()
+        cursor.fetchall.return_value = [(
+            uuid4(),
+            "https://example.invalid/one.mkv\nhttps://example.invalid/two.mkv",
+            "Example",
+            "Movies",
+            "2026-12-06T12:00:00+00:00",
+        )]
+        cursor_context = Mock()
+        cursor_context.__enter__ = Mock(return_value=cursor)
+        cursor_context.__exit__ = Mock(return_value=False)
+        conn = Mock()
+        conn.cursor.return_value = cursor_context
+
+        repo = PlexRepository(
+            self.paths,
+            get_conn=lambda: conn,
+            put_conn=Mock(),
+        )
+
+        rows = repo.list_legacy_requests(limit=10)
+
+        self.assertEqual(rows[0]["url"], "https://example.invalid/one.mkv\nhttps://example.invalid/two.mkv")
+        self.assertEqual(rows[0]["name"], "Example")
+        self.assertEqual(rows[0]["category"], "Movies")
+        self.assertEqual(rows[0]["requested_at"], "2026-12-06T12:00:00+00:00")
+        self.assertIn("array_to_string(urls", cursor.execute.call_args.args[0])
+        self.assertEqual(cursor.execute.call_args.args[1], (10,))
+        conn.commit.assert_called_once()
+
+    def test_list_legacy_requests_rejects_unbounded_page_size(self):
+        repo = PlexRepository(
+            self.paths,
+            get_conn=Mock(),
+            put_conn=Mock(),
+        )
+
+        with self.assertRaises(ValueError):
+            repo.list_legacy_requests(limit=11)
+
     def test_unavailable_observation_does_not_access_database(self):
         acquire = Mock()
 

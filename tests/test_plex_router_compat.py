@@ -1,6 +1,7 @@
 import json
 import os
 import unittest
+from datetime import datetime, timezone
 
 from unittest.mock import Mock, patch
 
@@ -54,6 +55,56 @@ class PlexRouterCompatibilityTests(unittest.TestCase):
             ))
 
         self.assertEqual(raised.exception.status_code, 503)
+
+    @patch.dict(os.environ, {
+        "REMIHUB_PLEX_V2_ENABLED": "1",
+        "REMIHUB_PLEX_V2_ACCEPT_SUBMISSIONS": "0",
+    })
+    @patch("backend.services.plex_worker_mode.worker_mode", return_value="v2")
+    def test_legacy_submission_stays_paused_when_acceptance_flag_is_off(self, _mode):
+        with self.assertRaises(HTTPException) as raised:
+            plex.add_download(DownloadRequest(
+                url="https://example.invalid/movie.mkv",
+                category="Movies",
+                name="Example",
+            ))
+
+        self.assertEqual(raised.exception.status_code, 503)
+
+    @patch("backend.services.plex_worker_mode.worker_mode", return_value="v2")
+    @patch("backend.routers.plex_v2.get_monitor_api")
+    @patch("backend.services.plex_service.get_recent_download_requests")
+    def test_recent_requests_merges_and_sorts_v2_and_legacy_rows(
+        self, get_legacy, get_api, _mode
+    ):
+        from datetime import timedelta
+
+        now = datetime.now(timezone.utc)
+        get_legacy.return_value = {
+            "success": True,
+            "data": [{
+                "id": "legacy-id",
+                "url": "https://example.invalid/legacy.mkv",
+                "name": "Legacy",
+                "category": "Movies",
+                "requested_at": now - timedelta(minutes=1),
+            }],
+        }
+        api = Mock()
+        api.repository.list_legacy_requests.return_value = [{
+            "id": "v2-id",
+            "url": "https://example.invalid/v2.mkv",
+            "name": "V2",
+            "category": "Movies",
+            "requested_at": now,
+        }]
+        get_api.return_value = api
+
+        response = plex.getRecentRequests()
+
+        self.assertTrue(response["success"])
+        self.assertEqual([row["id"] for row in response["data"]], ["v2-id", "legacy-id"])
+        api.repository.list_legacy_requests.assert_called_once_with(limit=10)
 
     @patch("backend.services.plex_worker_mode.worker_mode", return_value="v2")
     @patch("backend.services.plex_service.cleanup_download")

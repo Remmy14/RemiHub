@@ -1074,6 +1074,32 @@ class PlexRepository:
             for row in rows
         )
 
+    def list_legacy_requests(self, *, limit=10):
+        """Project V2 submissions into the long-lived Android response shape."""
+        if not 1 <= limit <= 10:
+            raise ValueError("Invalid legacy request page size")
+
+        with self._transaction() as cursor:
+            cursor.execute(
+                """
+                SELECT id, array_to_string(urls, E'\\n'), name,
+                       library, created_at
+                FROM public.plex_v2_submissions
+                ORDER BY created_at DESC, id DESC
+                LIMIT %s
+                """,
+                (limit,),
+            )
+            rows = cursor.fetchall()
+
+        return tuple({
+            "id": str(row[0]),
+            "url": row[1],
+            "name": row[2],
+            "category": row[3],
+            "requested_at": row[4],
+        } for row in rows)
+
     def list_monitor_placements(
         self,
         *,

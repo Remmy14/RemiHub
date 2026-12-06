@@ -3,6 +3,7 @@
 # 3rd Party Imports
 import uuid
 import os
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
@@ -33,6 +34,12 @@ def add_download(req: plex_service.DownloadRequest):
             raise HTTPException(
                 status_code=503,
                 detail="Plex redesign is not enabled",
+            )
+
+        if os.getenv("REMIHUB_PLEX_V2_ACCEPT_SUBMISSIONS") != "1":
+            raise HTTPException(
+                status_code=503,
+                detail="Plex submissions are paused",
             )
 
         from backend.routers.plex_v2 import get_monitor_api
@@ -89,6 +96,35 @@ def add_download(req: plex_service.DownloadRequest):
 @router.get("/recentRequests")
 def getRecentRequests():
     try:
+        from backend.services.plex_worker_mode import worker_mode
+
+        if worker_mode() == "v2":
+            from backend.routers.plex_v2 import get_monitor_api
+
+            legacy = plex_service.get_recent_download_requests()
+            old_rows = legacy.get("data", []) if legacy.get("success") else []
+            v2_rows = get_monitor_api().repository.list_legacy_requests(limit=10)
+
+            def requested_at(row):
+                value = row.get("requested_at")
+                if isinstance(value, datetime):
+                    return value.timestamp()
+                if isinstance(value, str):
+                    try:
+                        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+                    except ValueError:
+                        return float("-inf")
+                return float("-inf")
+
+            return {
+                "success": True,
+                "data": sorted(
+                    [*old_rows, *v2_rows],
+                    key=requested_at,
+                    reverse=True,
+                )[:10],
+            }
+
         data = plex_service.get_recent_download_requests()
         return data
 
