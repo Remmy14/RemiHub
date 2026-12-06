@@ -1,7 +1,8 @@
 """Reconcile removal of durably archived JD2 download records.
 
-No downloaded files or package-wide selections may be deleted.
-Live removal remains disabled until separately validated.
+The live runtime may enable this only after JD2's link-only operation has
+been validated. Removal selections are exact link IDs; downloaded files and
+whole packages are never selected for deletion.
 """
 
 from dataclasses import dataclass
