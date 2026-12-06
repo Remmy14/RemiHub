@@ -1,3 +1,4 @@
+import PlexMonitorV2 from "./PlexMonitorV2";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
@@ -236,7 +237,7 @@ function GroupCard({ item, expanded, onToggle }: { item: LogicalDownload; expand
   </article>;
 }
 
-export default function DownloadsScreen() {
+function LegacyDownloadsScreen() {
   const [pages, setPages] = useState<Map<number, DownloadRequest[]>>(new Map());
   const [conflicts, setConflicts] = useState<DestinationConflict[]>([]);
   const pagesRef = useRef<Map<number, DownloadRequest[]>>(new Map());
@@ -429,4 +430,27 @@ export default function DownloadsScreen() {
     {(sectionFilter === "all" || sectionFilter === "completed") && <Panel title="Verified Plex Completions" count={sections.completed.length}>{renderCards(sections.completed.slice(shownHistoryPage * PAGE_SIZE, (shownHistoryPage + 1) * PAGE_SIZE))}{completedPages > 1 && <nav aria-label="Completed history pages" className="flex items-center gap-3"><button type="button" disabled={shownHistoryPage === 0} onClick={() => setHistoryPage(shownHistoryPage - 1)} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm disabled:opacity-50">Previous</button><span className="text-sm">Page {shownHistoryPage + 1} of {completedPages}</span><button type="button" disabled={shownHistoryPage + 1 >= completedPages} onClick={() => setHistoryPage(shownHistoryPage + 1)} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm disabled:opacity-50">Next</button></nav>}</Panel>}
     {showLegacy && (sectionFilter === "all" || sectionFilter === "legacy") && <Panel title="Legacy History — Outcome Unknown" count={sections.legacy.length}>{renderCards(sections.legacy.slice(shownLegacyPage * PAGE_SIZE, (shownLegacyPage + 1) * PAGE_SIZE))}{legacyPages > 1 && <nav aria-label="Legacy history pages" className="flex items-center gap-3"><button type="button" disabled={shownLegacyPage === 0} onClick={() => setLegacyPage(shownLegacyPage - 1)} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm disabled:opacity-50">Previous</button><span className="text-sm">Page {shownLegacyPage + 1} of {legacyPages}</span><button type="button" disabled={shownLegacyPage + 1 >= legacyPages} onClick={() => setLegacyPage(shownLegacyPage + 1)} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm disabled:opacity-50">Next</button></nav>}</Panel>}
   </main>;
+}
+
+
+export default function DownloadsScreen() {
+  const [preview, setPreview] = useState(false);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3">
+        <span className="text-xs text-slate-600">
+          {preview ? "Redesigned monitor preview" : "Current Plex monitor"}
+        </span>
+        <button
+          type="button"
+          className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
+          onClick={() => setPreview(value => !value)}
+        >
+          {preview ? "Return to current monitor" : "Preview redesigned monitor"}
+        </button>
+      </div>
+      {preview ? <PlexMonitorV2 /> : <LegacyDownloadsScreen />}
+    </div>
+  );
 }

@@ -15,6 +15,21 @@ router = APIRouter(prefix="/plex", tags=["Plex"])
 
 @router.post("/addDownload")
 def add_download(req: plex_service.DownloadRequest):
+    from backend.services.plex_worker_mode import (
+        legacy_submission_enabled,
+    )
+
+    try:
+        enabled = legacy_submission_enabled()
+    except ValueError:
+        enabled = False
+
+    if not enabled:
+        raise HTTPException(
+            status_code=503,
+            detail="Legacy Plex submissions are paused",
+        )
+
     if req.category not in plex_service.CATEGORY_PATHS:
         raise HTTPException(status_code=400, detail="Invalid category")
 
@@ -64,3 +79,9 @@ def cleanup_download(request_id: uuid.UUID):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+# Included through the existing Plex module authorization policy.
+from backend.routers import plex_v2
+
+router.include_router(plex_v2.router)

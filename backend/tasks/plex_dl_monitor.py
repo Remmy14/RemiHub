@@ -501,6 +501,50 @@ def _heartbeat_while_worker_runs(worker, stop):
 
 
 def main():
+    from backend.services.plex_worker_mode import worker_mode
+
+    mode = worker_mode()
+
+    if mode == "paused":
+        logger.info("Plex worker is paused")
+        return
+
+    if mode == "v2":
+        from backend.tasks import plex_v2_worker
+
+        stop_heartbeat = threading.Event()
+
+        heartbeat = threading.Thread(
+            target=_heartbeat_while_worker_runs,
+            args=(
+                threading.current_thread(),
+                stop_heartbeat,
+            ),
+            daemon=True,
+        )
+
+        heartbeat.start()
+
+        try:
+            plex_v2_worker.main(_observe)
+        except Exception as exc:
+            logger.error(
+                "Plex V2 worker stopped: %s",
+                type(exc).__name__,
+            )
+
+            _observe(failure_kind="v2_startup")
+            raise
+        finally:
+            stop_heartbeat.set()
+            heartbeat.join(timeout=1)
+
+        return
+
+    _legacy_main()
+
+
+def _legacy_main():
     logger.info(f'Starting Plex DL Monitor Service')
 
     # Initialize our config

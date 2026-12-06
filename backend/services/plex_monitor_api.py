@@ -1,0 +1,339 @@
+"""Read-only Plex monitor projections and submission entry point.
+
+Dashboard queries must never trigger media processing, cleanup,
+JD2 mutation, or progress-event persistence.
+"""
+
+from backend.services.plex_jd2_evidence import observe_submission
+from backend.services.plex_submission import submit_download
+
+
+def _nonnegative_integer(value):
+    if type(value) is int and value >= 0:
+        return value
+
+    return None
+
+
+def _iso(value):
+    return value.isoformat() if value is not None else None
+
+
+def _display_name(value):
+    return value if isinstance(value, str) else "Unnamed"
+
+
+def _link_projection(link):
+    loaded = _nonnegative_integer(link.get("bytesLoaded"))
+    total = _nonnegative_integer(link.get("bytesTotal"))
+
+    return {
+        "id": str(link["uuid"]),
+        "package_id": str(link["packageUUID"]),
+        "name": _display_name(link.get("name")),
+        "bytes_loaded": loaded,
+        "bytes_total": total,
+        "speed_bytes_per_second": _nonnegative_integer(
+            link.get("speed")
+        ),
+        "eta_seconds": _nonnegative_integer(
+            link.get("eta")
+        ),
+        "finished": (
+            link.get("finished") is True
+            and link.get("running") is not True
+        ),
+        "enabled": link.get("enabled") is not False,
+        "extraction_successful": (
+            link.get("extractionStatus") == "SUCCESSFUL"
+        ),
+    }
+
+
+def _aggregate(files):
+    total_files = len(files)
+
+    finished = sum(
+        item["finished"] for item in files
+    )
+
+    known_sizes = bool(files) and all(
+        item["bytes_total"] is not None
+        and item["bytes_total"] > 0
+        and item["bytes_loaded"] is not None
+        for item in files
+    )
+
+    if known_sizes:
+        total = sum(
+            item["bytes_total"]
+            for item in files
+        )
+
+        loaded = sum(
+            min(
+                item["bytes_loaded"],
+                item["bytes_total"],
+            )
+            for item in files
+        )
+
+        percent = round(100 * loaded / total, 1)
+
+    else:
+        total = None
+        loaded = None
+        percent = None
+
+    speed = sum(
+        item["speed_bytes_per_second"] or 0
+        for item in files
+        if not item["finished"]
+    )
+
+    return {
+        "total_files": total_files,
+        "finished_files": finished,
+        "bytes_loaded": loaded,
+        "bytes_total": total,
+        "percent": percent,
+        "speed_bytes_per_second": speed,
+    }
+
+
+def project_snapshot(snapshot):
+    """Expose an allowlisted representation of observed JD2 data."""
+
+    if not snapshot.available:
+        return {
+            "available": False,
+            "state": "evidence_unavailable",
+            "progress": None,
+            "packages": [],
+        }
+
+    files = [
+        _link_projection(link)
+        for link in snapshot.links
+    ]
+
+    by_package = {}
+
+    for item in files:
+        by_package.setdefault(
+            item["package_id"],
+            [],
+        ).append(item)
+
+    packages = []
+
+    for package in snapshot.packages:
+        package_id = str(package["uuid"])
+
+        children = by_package.get(
+            package_id,
+            [],
+        )
+
+        packages.append({
+            "id": package_id,
+            "name": _display_name(package.get("name")),
+            "progress": _aggregate(children),
+            "files": children,
+        })
+
+    progress = _aggregate(files)
+
+    if not snapshot.discovery_candidate or not files:
+        state = "discovering"
+
+    elif snapshot.evidence.extraction_active is True:
+        state = "extraction_active"
+
+    elif progress["finished_files"] < progress["total_files"]:
+        state = "downloading"
+
+    elif (
+        snapshot.evidence.mode.value == "archive"
+        and not snapshot.evidence.all_extractions_successful
+    ):
+        state = "awaiting_extraction"
+
+    else:
+        # This is a display projection, not terminal readiness.
+        # The processing worker independently confirms discovery.
+        state = "awaiting_worker"
+
+    return {
+        "available": True,
+        "state": state,
+        "progress": progress,
+        "packages": packages,
+    }
+
+
+class MonitorAPI:
+
+    def __init__(
+        self,
+        repository,
+        *,
+        observe=observe_submission,
+        submit=submit_download,
+    ):
+        self.repository = repository
+        self.observe = observe
+        self.submit = submit
+
+    def project_submission(
+        self,
+        submission,
+        *,
+        include_live=False,
+        include_packages=False,
+    ):
+        data = {
+            "id": str(submission.submission_id),
+            "library": submission.library,
+            "name": submission.name,
+            "outcome": submission.outcome,
+            "job_id": (
+                str(submission.jd2_job_id)
+                if submission.jd2_job_id is not None
+                else None
+            ),
+            "contains_archives": submission.contains_archives,
+            "created_at": _iso(submission.created_at),
+            "completed_at": _iso(submission.completed_at),
+            "jd2_removed_at": _iso(submission.jd2_removed_at),
+            "placed_files": (
+                self.repository.count_submission_placements(
+                    submission.submission_id
+                )
+            ),
+            "known_download_files": len(
+                submission.known_download_ids
+            ),
+            "expected_archive_media": (
+                len(submission.archive_media_paths)
+                if submission.archive_media_paths is not None
+                else None
+            ),
+            "live": None,
+        }
+
+        if submission.completed_at is not None:
+            data["state"] = "completed"
+
+        elif submission.outcome != "succeeded":
+            data["state"] = "attention_required"
+
+        else:
+            data["state"] = "active"
+
+            if include_live:
+                try:
+                    snapshot = self.observe(
+                        submission.destination,
+                        submission.jd2_job_id,
+                        previous_download_ids=None,
+                        known_download_ids=(
+                            submission.known_download_ids
+                        ),
+                        previously_archive=(
+                            submission.contains_archives
+                        ),
+                    )
+
+                    live = project_snapshot(snapshot)
+
+                except Exception:
+                    live = {
+                        "available": False,
+                        "state": "evidence_unavailable",
+                        "progress": None,
+                        "packages": [],
+                    }
+
+                if not include_packages:
+                    live.pop("packages", None)
+
+                data["live"] = live
+                data["state"] = live["state"]
+
+        return data
+
+    def list_submissions(
+        self,
+        *,
+        state="active",
+        limit=10,
+        offset=0,
+        include_live=False,
+        completed_window="all",
+    ):
+        # Bound the number of live JD2 observations per request.
+        if include_live and limit > 10:
+            raise ValueError(
+                "Live monitoring is limited to 10 submissions"
+            )
+
+        submissions = self.repository.list_monitor_submissions(
+            state=state,
+            limit=limit,
+            offset=offset,
+            completed_window=completed_window,
+        )
+
+        return {
+            "data": [
+                self.project_submission(
+                    item,
+                    include_live=include_live,
+                )
+                for item in submissions
+            ],
+            "limit": limit,
+            "offset": offset,
+            "has_more": len(submissions) == limit,
+        }
+
+    def get_submission(self, submission_id):
+        submission = self.repository.get(
+            submission_id
+        )
+
+        if submission is None:
+            return None
+
+        return self.project_submission(
+            submission,
+            include_live=True,
+            include_packages=True,
+        )
+
+    def create_submission(
+        self,
+        *,
+        urls,
+        library,
+        name,
+    ):
+        result = self.submit(
+            urls,
+            library,
+            name,
+            paths=self.repository.paths,
+            record_pending=self.repository.record_pending,
+            record_outcome=self.repository.record_outcome,
+        )
+
+        return {
+            "id": str(result.submission_id),
+            "job_id": (
+                str(result.jd2_job_id)
+                if result.jd2_job_id is not None
+                else None
+            ),
+            "outcome": result.outcome,
+        }

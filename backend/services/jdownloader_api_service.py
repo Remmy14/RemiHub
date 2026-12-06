@@ -67,11 +67,17 @@ def _call(path: str, *params):
     return payload["data"]
 
 
-def add_links(url: str, destination: str, category: str) -> int:
+def add_links(
+    url: str, destination: str, category: str, *,
+    package_name: str | None = None,
+) -> int:
     data = _call("linkgrabberv2/addLinks", {
         "links": url,
         "destinationFolder": destination,
-        "packageName": f"RemiHub Automated Download - {category}",
+        "packageName": (
+            package_name if package_name is not None
+            else f"RemiHub Automated Download - {category}"
+        ),
         "autostart": True,
         "assignJobID": True,
     })
@@ -183,3 +189,79 @@ def probe_version() -> int:
             or isinstance(payload["data"], bool) or payload["data"] <= 0):
         raise JDownloaderProbeError("invalid_response")
     return payload["data"]
+
+
+def is_collecting() -> bool:
+    """Return whether JD2 is currently collecting links."""
+    data = _call("linkgrabberv2/isCollecting")
+
+    if type(data) is not bool:
+        raise JDownloaderError(
+            "JDownloader returned invalid collection state"
+        )
+
+    return data
+
+
+def query_download_inventory_page(
+    kind: str,
+    *,
+    start_at: int = 0,
+    max_results: int = MAX_QUERY_RESULTS,
+):
+    """Read an unfiltered page of the download inventory."""
+
+    if kind not in {"links", "packages"}:
+        raise ValueError("Invalid inventory type")
+
+    if (
+        start_at < 0
+        or not 1 <= max_results <= MAX_QUERY_RESULTS
+    ):
+        raise ValueError("Invalid inventory pagination")
+
+    query = {
+        "startAt": start_at,
+        "maxResults": max_results,
+        "uuid": True,
+        "name": True,
+        "bytesLoaded": True,
+        "bytesTotal": True,
+        "status": True,
+        "extractionStatus": True,
+    }
+
+    if kind == "links":
+        endpoint = "downloadsV2/queryLinks"
+
+        query.update({
+            "jobUUID": True,
+            "packageUUID": True,
+            "finished": True,
+            "enabled": True,
+            "running": True,
+            "speed": True,
+            "eta": True,
+        })
+
+    else:
+        endpoint = "downloadsV2/queryPackages"
+
+        query.update({
+            "childCount": True,
+            "saveTo": True,
+        })
+
+    data = _call(endpoint, query)
+
+    if not isinstance(data, list):
+        raise JDownloaderError(
+            "Invalid historical inventory response"
+        )
+
+    if len(data) > max_results:
+        raise JDownloaderError(
+            "Historical inventory exceeded page size"
+        )
+
+    return data
