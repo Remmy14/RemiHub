@@ -13,7 +13,10 @@ from backend.services.plex_service import DownloadRequest
 
 class PlexRouterCompatibilityTests(unittest.TestCase):
 
-    @patch.dict(os.environ, {"REMIHUB_PLEX_V2_ENABLED": "1"})
+    @patch.dict(os.environ, {
+        "REMIHUB_PLEX_V2_ENABLED": "1",
+        "REMIHUB_PLEX_V2_ACCEPT_SUBMISSIONS": "1",
+    })
     @patch("backend.routers.plex_v2.get_monitor_api")
     @patch("backend.services.plex_worker_mode.worker_mode", return_value="v2")
     def test_legacy_android_submission_is_forwarded_to_v2(self, _mode, get_api):
