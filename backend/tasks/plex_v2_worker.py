@@ -1,7 +1,8 @@
 """Production wiring for the replacement Plex processing runtime.
 
-Activation is explicit. This module does not change storage mounts,
-create library directories or remove JDownloader records.
+Activation is explicit. This module does not change storage mounts or
+create library directories. It removes completed JD2 records only through
+the individually verified link-only cleanup path, never downloaded files.
 """
 
 import fcntl
@@ -23,6 +24,11 @@ from backend.services.plex_library import (
 
 from backend.services.plex_placement_journal import (
     PlacementJournal,
+)
+from backend.services import jdownloader_api_service as jd2
+from backend.services.plex_jd2_removal import (
+    read_complete_inventory,
+    reconcile_removal,
 )
 
 from backend.services.plex_processor import MediaProcessor
@@ -217,6 +223,8 @@ def build_runtime(state):
         placement_journal=journal,
     )
 
+    repository = PlexRepository(paths)
+
     def update_library(section):
         # A failed Plex connection must not prevent placement.
         # Connect only when a library update is needed.
@@ -229,28 +237,63 @@ def build_runtime(state):
 
         plex.library.section(section).update()
 
+    def guard_manual_staging():
+        # Manual roots can contain legacy or operator-managed files.
+        # Only touch them while JD2 confirms downloads, crawling, and
+        # extraction are idle. Managed UUID directories are separately
+        # excluded by MediaProcessor's manual traversal.
+        if jd2.get_current_state() != "IDLE":
+            raise RuntimeError("JD2 download controller is active")
+
+        if jd2.is_collecting() is not False:
+            raise RuntimeError("JD2 is still collecting links")
+
+        queue = jd2.get_extraction_queue()
+
+        if not isinstance(queue, list) or queue:
+            raise RuntimeError("JD2 extraction is active")
+
+        if jd2.get_current_state() != "IDLE":
+            raise RuntimeError("JD2 became active during manual staging check")
+
+    def reconcile_completed_submission(submission_id):
+        # Link removal is an operator-visible JD2 mutation. Defer it while
+        # the controller is active or the LinkGrabber is collecting.
+        if (
+            jd2.get_current_state() != "IDLE"
+            or jd2.is_collecting() is not False
+        ):
+            return None
+
+        return reconcile_removal(
+            submission_id,
+            repository,
+            read_inventory=read_complete_inventory,
+            allow_removal=True,
+        )
+
     return PlexRuntime(
         processor,
         receipts,
-        PlexRepository(paths),
+        repository,
         guard_storage=guard,
         maintenance_active=lambda: (
             BASE_DIR / "maintenance.flg"
         ).exists(),
         update_library=update_library,
 
-        # Manual staging and destructive completion remain
-        # disabled until their cutover safeguards are validated.
-        manual_staging_enabled=False,
+        manual_staging_enabled=(
+            os.getenv("REMIHUB_PLEX_V2_MANUAL_STAGING", "1") == "1"
+        ),
+        manual_staging_guard=guard_manual_staging,
 
         completion_enabled=(
             os.getenv(
-                "REMIHUB_PLEX_V2_COMPLETE"
+                "REMIHUB_PLEX_V2_COMPLETE", "1"
             ) == "1"
         ),
 
-        # Live JD2 removal is not yet authorized.
-        reconcile_pending=None,
+        reconcile_pending=reconcile_completed_submission,
     )
 
 

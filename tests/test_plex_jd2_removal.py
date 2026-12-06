@@ -1,7 +1,7 @@
 import unittest
 
 from dataclasses import replace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from backend.services import jdownloader_api_service as jd2
@@ -11,6 +11,7 @@ from backend.services.plex_jd2_removal import (
     JD2Inventory,
     RemovalAuthorization,
     RemovalBlocked,
+    read_complete_inventory,
     reconcile_removal,
 )
 
@@ -110,6 +111,25 @@ class JD2RemovalTests(unittest.TestCase):
         self.repository.confirm_jd2_removal.assert_called_once_with(
             self.authorization
         )
+
+    @patch.object(jd2, "get_current_state", side_effect=["IDLE", "IDLE"])
+    @patch.object(jd2, "is_collecting", side_effect=[False, False])
+    @patch.object(jd2, "query_download_inventory_page", return_value=[])
+    @patch.object(jd2, "query_linkgrabber_inventory_page", return_value=[])
+    def test_complete_inventory_reads_both_unfiltered_lists(
+        self, grabbed, downloads, collecting, state,
+    ):
+        inventory = read_complete_inventory()
+
+        self.assertEqual(inventory, JD2Inventory((), (), False, True))
+        downloads.assert_called_once_with(
+            "links", start_at=0, max_results=jd2.MAX_QUERY_RESULTS,
+        )
+        grabbed.assert_called_once_with(
+            start_at=0, max_results=jd2.MAX_QUERY_RESULTS,
+        )
+        self.assertEqual(collecting.call_count, 2)
+        self.assertEqual(state.call_count, 2)
 
     def test_removal_disabled_by_default(self):
         result = reconcile_removal(

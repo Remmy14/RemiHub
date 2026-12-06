@@ -145,8 +145,36 @@ def get_archive_info(link_ids: list[int], package_ids: list[int]):
 
 
 def remove_links_only(link_ids: list[int]):
-    """Reserved for a separately verified JD2 operation; never called by this card."""
-    raise JDownloaderError("JD2 link-only removal semantics have not been verified")
+    """Remove only the selected finished-download records, never their files."""
+    if (
+        not isinstance(link_ids, list)
+        or not link_ids
+        or len(link_ids) > 50
+        or any(
+            type(link_id) is not int
+            or not 0 < link_id <= 2**63 - 1
+            for link_id in link_ids
+        )
+        or len(set(link_ids)) != len(link_ids)
+    ):
+        raise ValueError("Invalid JD2 link-only removal selection")
+
+    # The documented cleanup API exposes an explicit file-handling mode.
+    # Keep packages empty and select only the named link IDs; never use the
+    # package-wide or delete-files modes here.
+    result = _call(
+        "downloadsV2/cleanup",
+        link_ids,
+        [],
+        "DELETE_FINISHED",
+        "REMOVE_LINKS_ONLY",
+        "SELECTED",
+    )
+
+    if result is not True:
+        raise JDownloaderError("JDownloader did not confirm link-only removal")
+
+    return True
 
 
 def get_current_state():
@@ -263,5 +291,32 @@ def query_download_inventory_page(
         raise JDownloaderError(
             "Historical inventory exceeded page size"
         )
+
+    return data
+
+
+def query_linkgrabber_inventory_page(
+    *,
+    start_at: int = 0,
+    max_results: int = MAX_QUERY_RESULTS,
+):
+    """Read one unfiltered, bounded page of LinkGrabber links."""
+    if start_at < 0 or not 1 <= max_results <= MAX_QUERY_RESULTS:
+        raise ValueError("Invalid LinkGrabber inventory pagination")
+
+    data = _call("linkgrabberv2/queryLinks", {
+        "startAt": start_at,
+        "maxResults": max_results,
+        "uuid": True,
+        "jobUUID": True,
+        "packageUUID": True,
+        "name": True,
+        "finished": True,
+        "running": True,
+        "extractionStatus": True,
+    })
+
+    if not isinstance(data, list) or len(data) > max_results:
+        raise JDownloaderError("Invalid LinkGrabber inventory page")
 
     return data

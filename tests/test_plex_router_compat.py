@@ -1,0 +1,71 @@
+import json
+import os
+import unittest
+
+from unittest.mock import Mock, patch
+
+from fastapi import HTTPException
+
+from backend.routers import plex
+from backend.services.plex_service import DownloadRequest
+
+
+class PlexRouterCompatibilityTests(unittest.TestCase):
+
+    @patch.dict(os.environ, {"REMIHUB_PLEX_V2_ENABLED": "1"})
+    @patch("backend.routers.plex_v2.get_monitor_api")
+    @patch("backend.services.plex_worker_mode.worker_mode", return_value="v2")
+    def test_legacy_android_submission_is_forwarded_to_v2(self, _mode, get_api):
+        api = Mock()
+        api.create_submission.return_value = {
+            "id": "6dbf95a6-2b4f-4c0c-9c50-01da15077b07",
+            "job_id": "123",
+            "outcome": "succeeded",
+            "message": "JD2 accepted submission; discovery is not yet confirmed",
+        }
+        get_api.return_value = api
+
+        response = plex.add_download(DownloadRequest(
+            url="https://example.invalid/movie.mkv",
+            category="Movies",
+            name="Example",
+        ))
+
+        self.assertEqual(response.status_code, 200)
+        body = json.loads(response.body)
+        self.assertTrue(body["success"])
+        self.assertEqual(body["count"], 1)
+        self.assertEqual(body["requests"][0]["request_id"], api.create_submission.return_value["id"])
+        self.assertEqual(body["requests"][0]["jd2_job_id"], 123)
+        api.create_submission.assert_called_once_with(
+            urls="https://example.invalid/movie.mkv",
+            library="Movies",
+            name="Example",
+        )
+
+    @patch.dict(os.environ, {}, clear=True)
+    @patch("backend.services.plex_worker_mode.worker_mode", return_value="v2")
+    def test_legacy_submission_is_disabled_until_v2_is_enabled(self, _mode):
+        with self.assertRaises(HTTPException) as raised:
+            plex.add_download(DownloadRequest(
+                url="https://example.invalid/movie.mkv",
+                category="Movies",
+                name="Example",
+            ))
+
+        self.assertEqual(raised.exception.status_code, 503)
+
+    @patch("backend.services.plex_worker_mode.worker_mode", return_value="v2")
+    @patch("backend.services.plex_service.cleanup_download")
+    def test_legacy_cleanup_cannot_run_under_v2_worker(self, cleanup, _mode):
+        from uuid import uuid4
+
+        with self.assertRaises(HTTPException) as raised:
+            plex.cleanup_download(uuid4())
+
+        self.assertEqual(raised.exception.status_code, 503)
+        cleanup.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

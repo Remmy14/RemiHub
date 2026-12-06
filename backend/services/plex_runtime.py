@@ -78,6 +78,7 @@ class PlexRuntime:
         update_library: Callable[[str], None],
         observe=observe_submission,
         manual_staging_enabled: bool = False,
+        manual_staging_guard: Callable[[], None] | None = None,
         completion_enabled: bool = False,
         reconcile_pending=None,
     ):
@@ -91,6 +92,7 @@ class PlexRuntime:
         self.observe = observe
 
         self.manual_staging_enabled = manual_staging_enabled
+        self.manual_staging_guard = manual_staging_guard or (lambda: None)
         self.completion_enabled = completion_enabled
         self.reconcile_pending = reconcile_pending
 
@@ -174,6 +176,7 @@ class PlexRuntime:
             for library in LIBRARIES:
                 try:
                     self.guard_storage()
+                    self.manual_staging_guard()
 
                     result = self.processor.scan(
                         library,
@@ -197,6 +200,7 @@ class PlexRuntime:
                         and not result.errors
                         and self._journal_allows_cleanup()
                     ):
+                        self.manual_staging_guard()
                         cleanup = self.processor.cleanup(
                             library
                         )

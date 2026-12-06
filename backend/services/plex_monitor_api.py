@@ -336,4 +336,5 @@ class MonitorAPI:
                 else None
             ),
             "outcome": result.outcome,
+            "message": result.message,
         }

@@ -2,6 +2,7 @@
 
 # 3rd Party Imports
 import uuid
+import os
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
@@ -17,12 +18,57 @@ router = APIRouter(prefix="/plex", tags=["Plex"])
 def add_download(req: plex_service.DownloadRequest):
     from backend.services.plex_worker_mode import (
         legacy_submission_enabled,
+        worker_mode,
     )
 
     try:
+        mode = worker_mode()
         enabled = legacy_submission_enabled()
     except ValueError:
+        mode = "paused"
         enabled = False
+
+    if mode == "v2":
+        if os.getenv("REMIHUB_PLEX_V2_ENABLED") != "1":
+            raise HTTPException(
+                status_code=503,
+                detail="Plex redesign is not enabled",
+            )
+
+        from backend.routers.plex_v2 import get_monitor_api
+
+        try:
+            result = get_monitor_api().create_submission(
+                urls=req.url,
+                library=req.category,
+                name=req.name,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid download submission",
+            ) from exc
+
+        outcome = result["outcome"]
+        return JSONResponse(content={
+            "success": outcome == "succeeded",
+            "message": (
+                "Download job added."
+                if outcome == "succeeded"
+                else "Download request was not confirmed; review its status before retrying."
+            ),
+            "count": 1,
+            "requests": [{
+                "request_id": result["id"],
+                "jd2_job_id": (
+                    int(result["job_id"])
+                    if result["job_id"] is not None
+                    else None
+                ),
+                "submission_outcome": outcome,
+                "message": result["message"],
+            }],
+        }, media_type="application/json")
 
     if not enabled:
         raise HTTPException(
@@ -73,6 +119,14 @@ def get_download(request_id: uuid.UUID):
 
 @router.post("/downloads/{request_id}/cleanup", dependencies=[Depends(require_current_principal)])
 def cleanup_download(request_id: uuid.UUID):
+    from backend.services.plex_worker_mode import worker_mode
+
+    if worker_mode() != "legacy":
+        raise HTTPException(
+            status_code=503,
+            detail="Legacy Plex cleanup is paused",
+        )
+
     try:
         return plex_service.cleanup_download(str(request_id))
     except LookupError as exc:

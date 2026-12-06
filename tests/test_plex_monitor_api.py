@@ -317,6 +317,7 @@ class MonitorAPITests(unittest.TestCase):
             result["outcome"],
             "succeeded",
         )
+        self.assertEqual(result["message"], "Accepted")
 
         self.submit.assert_called_once_with(
             "https://example.test/download",

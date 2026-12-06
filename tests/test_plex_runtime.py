@@ -63,6 +63,7 @@ class PlexRuntimeTests(unittest.TestCase):
         self.repository.record_placement.return_value = True
 
         self.guard = Mock()
+        self.manual_guard = Mock()
         self.maintenance = Mock(return_value=False)
         self.update = Mock()
         self.observe = Mock()
@@ -76,6 +77,7 @@ class PlexRuntimeTests(unittest.TestCase):
             update_library=self.update,
             observe=self.observe,
             manual_staging_enabled=True,
+            manual_staging_guard=self.manual_guard,
         )
 
     def write(self, path):
@@ -206,6 +208,23 @@ class PlexRuntimeTests(unittest.TestCase):
         self.assertEqual(second.media_placed, 0)
 
         self.repository.list_active.assert_not_called()
+
+    def test_manual_staging_waits_until_jd2_is_idle(self):
+        source = self.manual_movie()
+        self.manual_guard.side_effect = RuntimeError(
+            "JD2 download controller is active"
+        )
+
+        _, result = self.run_twice()
+
+        self.assertTrue(source.exists())
+        self.assertEqual(result.media_placed, 0)
+        self.assertIn(
+            "manual_processing",
+            [issue.stage for issue in result.issues],
+        )
+        self.repository.list_active.assert_called()
+        self.manual_guard.assert_called()
 
     def test_registry_outage_does_not_block_manual_media(self):
         source = self.manual_movie()

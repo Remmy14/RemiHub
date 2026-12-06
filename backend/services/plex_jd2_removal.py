@@ -9,6 +9,8 @@ from uuid import UUID
 
 from backend.services import jdownloader_api_service as jd2
 
+MAX_INVENTORY_PAGES = 1000
+
 
 class RemovalBlocked(RuntimeError):
     """Removal cannot be safely authorized or confirmed."""
@@ -54,6 +56,67 @@ class JD2Inventory:
 class RemovalResult:
     state: str
     remaining_ids: frozenset[int] = frozenset()
+
+
+def read_complete_inventory() -> JD2Inventory:
+    """Read complete, unfiltered JD2 lists and a stable idle state.
+
+    The full lists are required because a job-filtered absence cannot
+    prove that an authorized record did not move to LinkGrabber or that
+    pagination did not hide an unexpected link.
+    """
+
+    def read_all(kind):
+        rows = []
+
+        for page in range(MAX_INVENTORY_PAGES):
+            start = page * jd2.MAX_QUERY_RESULTS
+
+            if kind == "downloads":
+                batch = jd2.query_download_inventory_page(
+                    "links",
+                    start_at=start,
+                    max_results=jd2.MAX_QUERY_RESULTS,
+                )
+            else:
+                batch = jd2.query_linkgrabber_inventory_page(
+                    start_at=start,
+                    max_results=jd2.MAX_QUERY_RESULTS,
+                )
+
+            if not isinstance(batch, list) or len(batch) > jd2.MAX_QUERY_RESULTS:
+                raise RemovalBlocked("Incomplete JD2 inventory")
+
+            rows.extend(batch)
+
+            if len(batch) < jd2.MAX_QUERY_RESULTS:
+                return tuple(rows)
+
+        raise RemovalBlocked("JD2 inventory exceeded the page limit")
+
+    state_before = jd2.get_current_state()
+    collecting_before = jd2.is_collecting()
+
+    if state_before != "IDLE" or collecting_before is not False:
+        return JD2Inventory((), (), collecting_before, False)
+
+    downloads = read_all("downloads")
+    grabbed = read_all("grabbed")
+    state_after = jd2.get_current_state()
+    collecting_after = jd2.is_collecting()
+
+    return JD2Inventory(
+        downloads=downloads,
+        grabbed=grabbed,
+        collecting=(
+            collecting_before is not False
+            or collecting_after is not False
+        ),
+        controller_idle=(
+            state_before == "IDLE"
+            and state_after == "IDLE"
+        ),
+    )
 
 
 def _identifier(value) -> int:
