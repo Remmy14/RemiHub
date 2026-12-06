@@ -1,6 +1,7 @@
 import unittest
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from backend.services import jdownloader_api_service as jd2
@@ -11,9 +12,17 @@ from backend.services.plex_submission import submit_download
 class SubmissionTests(unittest.TestCase):
 
     def setUp(self):
+        self.temp_dir = TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        root = Path(self.temp_dir.name)
+        staging_root = root / "Temp"
+        staging_root.mkdir()
+        for library in ("Movies", "TV", "Concerts"):
+            (staging_root / library).mkdir()
+
         self.paths = PlexPaths(
-            Path("/test/Temp"),
-            Path("/test"),
+            staging_root,
+            root,
         )
 
         self.pending = Mock()
@@ -70,8 +79,11 @@ class SubmissionTests(unittest.TestCase):
 
         self.assertEqual(
             payload["destinationFolder"],
-            f"/test/Temp/TV/{submission.submission_id}",
+            str(self.paths.submission_directory(
+                "TV", submission.submission_id
+            )),
         )
+        self.assertTrue(submission.destination.is_dir())
 
         self.assertIn(
             str(submission.submission_id),
@@ -125,7 +137,7 @@ class SubmissionTests(unittest.TestCase):
 
         self.assertTrue(
             a["destinationFolder"].startswith(
-                "/test/Temp/Concerts/"
+                str(self.paths.staging_directory("Concerts")) + "/"
             )
         )
 
@@ -139,6 +151,22 @@ class SubmissionTests(unittest.TestCase):
 
         self.pending.assert_not_called()
         self.outcome.assert_not_called()
+        api.assert_not_called()
+
+    def test_missing_staging_parent_records_failure_without_jd2_call(self):
+        self.paths = PlexPaths(
+            Path(self.temp_dir.name) / "missing" / "Temp",
+            Path(self.temp_dir.name) / "missing",
+        )
+
+        with patch.object(jd2, "_call") as api:
+            result = self.submit()
+
+        self.assertEqual(result.outcome, "failed")
+        self.assertIsNone(result.jd2_job_id)
+        self.assertIn("destination is unavailable", result.message)
+        self.pending.assert_called_once()
+        self.outcome.assert_called_once_with(result)
         api.assert_not_called()
 
     def test_relative_staging_path_rejected(self):

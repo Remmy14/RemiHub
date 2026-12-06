@@ -32,6 +32,39 @@ class SubmissionResult:
     message: str
 
 
+def _create_staging_directory(
+    paths: PlexPaths,
+    library: str,
+    submission_id: UUID,
+    destination: Path,
+) -> None:
+    """Create one UUID-isolated directory below the staging root."""
+
+    staging_root = paths.staging_root
+    staging_directory = paths.staging_directory(library)
+
+    if (
+        not staging_root.is_absolute()
+        or not staging_directory.is_absolute()
+        or destination.parent != staging_directory
+        or staging_directory.parent != staging_root
+    ):
+        raise ValueError("Invalid Plex staging directory")
+
+    try:
+        if (
+            staging_root.resolve(strict=True) != staging_root
+            or staging_directory.resolve(strict=True) != staging_directory
+            or not staging_root.is_dir()
+            or not staging_directory.is_dir()
+        ):
+            raise ValueError("Invalid Plex staging directory")
+
+        destination.mkdir(mode=0o755, parents=False, exist_ok=False)
+    except OSError as exc:
+        raise ValueError("Plex staging destination is unavailable") from exc
+
+
 def submit_download(
     raw_urls: str,
     library: str,
@@ -82,6 +115,33 @@ def submit_download(
             "not_attempted",
             "Could not persist submission; JD2 was not contacted",
         )
+
+    try:
+        _create_staging_directory(
+            paths,
+            library,
+            submission_id,
+            destination,
+        )
+    except (OSError, ValueError):
+        result = SubmissionResult(
+            submission_id,
+            None,
+            "failed",
+            "Plex staging destination is unavailable; JD2 was not contacted",
+        )
+
+        try:
+            record_outcome(result)
+        except Exception:
+            return SubmissionResult(
+                submission_id,
+                None,
+                "unknown",
+                "Could not persist staging failure; reconcile before retrying",
+            )
+
+        return result
 
     job_id = None
 
