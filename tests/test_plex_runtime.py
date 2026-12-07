@@ -102,15 +102,15 @@ class PlexRuntimeTests(unittest.TestCase):
 
         return first, second
 
-    def managed_submission(self):
+    def managed_submission(self, library="TV"):
         sid = uuid4()
 
         submission = StoredSubmission(
             submission_id=sid,
-            library="TV",
+            library=library,
             name="Example season",
             destination=self.paths.submission_directory(
-                "TV", sid
+                library, sid
             ),
             jd2_job_id=42,
             outcome="succeeded",
@@ -126,8 +126,13 @@ class PlexRuntimeTests(unittest.TestCase):
             submission,
         )
 
+        filename = (
+            "Show.S01E01.mkv"
+            if library == "TV"
+            else "Artist.Live.2025.mkv"
+        )
         source = self.write(
-            submission.destination / "Show.S01E01.mkv"
+            submission.destination / filename
         )
 
         return submission, source
@@ -136,6 +141,7 @@ class PlexRuntimeTests(unittest.TestCase):
         self,
         root,
         job_id,
+        filename="Show.S01E01.mkv",
         **kwargs,
     ):
         return normalize_job(
@@ -145,7 +151,7 @@ class PlexRuntimeTests(unittest.TestCase):
                 "uuid": 10,
                 "jobUUID": job_id,
                 "packageUUID": 100,
-                "name": "Show.S01E01.mkv",
+                "name": filename,
                 "finished": True,
             }],
             grabbed=[],
@@ -297,6 +303,39 @@ class PlexRuntimeTests(unittest.TestCase):
         )
 
         self.assertEqual(self.update.call_count, 2)
+
+    def test_concert_placement_refreshes_live_concerts_after_retry(self):
+        _, source = self.managed_submission("Concerts")
+        self.observe.side_effect = lambda root, job_id, **kwargs: (
+            self.direct_observation(
+                root,
+                job_id,
+                filename="Artist.Live.2025.mkv",
+                **kwargs,
+            )
+        )
+
+        self.update.side_effect = RuntimeError("Plex unavailable")
+
+        _, failed = self.run_twice()
+
+        self.assertEqual(failed.media_placed, 1)
+        self.assertFalse(source.exists())
+        self.assertEqual(failed.libraries_updated, ())
+        self.assertIn(
+            "plex_scan",
+            [issue.stage for issue in failed.issues],
+        )
+
+        self.update.side_effect = None
+
+        recovered = self.runtime.run_once(now=162)
+
+        self.assertEqual(recovered.libraries_updated, ("Concerts",))
+        self.assertEqual(
+            [call.args for call in self.update.call_args_list],
+            [("Live Concerts",), ("Live Concerts",)],
+        )
 
     def test_successful_receipt_not_repeated_each_cycle(self):
         self.manual_movie()

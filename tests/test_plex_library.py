@@ -33,7 +33,7 @@ class PlexLibraryTests(unittest.TestCase):
             get_library("TV").plex_section, "TV Shows"
         )
         self.assertEqual(
-            get_library("Concerts").plex_section, "Concerts"
+            get_library("Concerts").plex_section, "Live Concerts"
         )
 
     def test_concerts_share_movie_naming(self):

@@ -28,7 +28,7 @@ LIBRARIES = MappingProxyType({
     ),
     "Concerts": Library(
         name="Concerts",
-        plex_section="Concerts",
+        plex_section="Live Concerts",
         naming_strategy="movie",
     ),
 })
