@@ -48,7 +48,7 @@ function storedHistoryWindow(): HistoryWindow {
 
 function EmptySection({ message }: { message: string }) {
   return (
-    <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+    <p className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm text-slate-500">
       {message}
     </p>
   );
@@ -58,7 +58,19 @@ const panel =
   "rounded-xl border border-slate-200 bg-white p-4 shadow-sm";
 
 const button =
-  "rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium disabled:opacity-50";
+  "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50";
+
+const statusStyle: Record<string, string> = {
+  active: "bg-blue-50 text-blue-800 ring-blue-200",
+  discovering: "bg-blue-50 text-blue-800 ring-blue-200",
+  downloading: "bg-blue-50 text-blue-800 ring-blue-200",
+  extraction_active: "bg-violet-50 text-violet-800 ring-violet-200",
+  awaiting_extraction: "bg-violet-50 text-violet-800 ring-violet-200",
+  awaiting_worker: "bg-indigo-50 text-indigo-800 ring-indigo-200",
+  evidence_unavailable: "bg-amber-50 text-amber-900 ring-amber-200",
+  attention_required: "bg-amber-50 text-amber-900 ring-amber-200",
+  completed: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+};
 
 const labels: Record<string, string> = {
   active: "Active",
@@ -104,6 +116,15 @@ function sizeText(value: number | null) {
   }`;
 }
 
+function etaText(seconds: number | null) {
+  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return null;
+  if (seconds < 60) return "Less than 1 min remaining";
+  const minutes = Math.ceil(seconds / 60);
+  if (minutes < 60) return `${minutes} min remaining`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours} hr ${minutes % 60} min remaining`;
+}
+
 function filePercent(file: DownloadFile) {
   if (
     file.bytes_loaded === null ||
@@ -121,10 +142,12 @@ function ProgressBar({
   value,
   loaded,
   total,
+  label = "Download progress",
 }: {
   value: number | null;
   loaded: number | null;
   total: number | null;
+  label?: string;
 }) {
   const percent =
     value !== null && Number.isFinite(value)
@@ -134,20 +157,20 @@ function ProgressBar({
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap justify-between gap-2 text-xs text-slate-600">
-        <span>{sizeText(loaded)} / {sizeText(total)}</span>
+        <span>Downloaded: {loaded === null && total === null ? "size unknown" : `${sizeText(loaded)} / ${sizeText(total)}`}</span>
         <span>
-          {percent === null ? "Size unknown" : `${percent.toFixed(1)}%`}
+          {percent === null ? "Download progress unknown" : `${percent.toFixed(1)}% downloaded`}
         </span>
       </div>
 
       <div
-        className="h-2 overflow-hidden rounded-full bg-slate-200"
+        className={`h-2 overflow-hidden rounded-full ${percent === null ? "bg-slate-100 ring-1 ring-inset ring-slate-300" : "bg-slate-200"}`}
         role="progressbar"
-        aria-label="Download progress"
+        aria-label={label}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent ?? undefined}
-        aria-valuetext={percent === null ? "Unknown" : undefined}
+        aria-valuetext={percent === null ? "Download progress unknown" : undefined}
       >
         {percent !== null && (
           <div
@@ -183,25 +206,25 @@ function DownloadProgress({ progress }: { progress: Progress }) {
 
 function PackageCard({ item }: { item: DownloadPackage }) {
   return (
-    <details className="rounded-lg border border-slate-200 p-3">
-      <summary className="cursor-pointer font-medium">
+    <details className="min-w-0 rounded-lg border border-slate-200 bg-white p-3">
+      <summary className="cursor-pointer break-all text-sm font-semibold text-slate-800">
         {safeText(item.name)}
         <span className="ml-2 text-xs font-normal text-slate-500">
-          {item.files.length} files
+          {item.files.length} files · {item.progress.finished_files} finished
         </span>
       </summary>
 
-      <div className="mt-3 space-y-3">
+      <div className="mt-3 space-y-3 border-t border-slate-100 pt-3">
         <DownloadProgress progress={item.progress} />
 
         {item.files.map(file => (
-          <div key={file.id} className="border-t border-slate-100 pt-2">
+          <div key={file.id} className="min-w-0 rounded-lg bg-slate-50 p-3">
             <div className="break-all text-sm font-medium">
               {safeText(file.name)}
             </div>
 
-            <div className="mb-2 text-xs text-slate-500">
-              {file.extraction_successful
+            <div className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
+              <span>{file.extraction_successful
                 ? "Extraction successful"
                 : file.finished
                   ? "Download finished"
@@ -209,10 +232,17 @@ function PackageCard({ item }: { item: DownloadPackage }) {
                     ? "Disabled"
                     : (file.speed_bytes_per_second || 0) > 0
                       ? "Downloading"
-                      : "Waiting"}
+                      : "Waiting"}</span>
+              {!file.finished && (file.speed_bytes_per_second || 0) > 0 && (
+                <span>{sizeText(file.speed_bytes_per_second)}/s</span>
+              )}
+              {!file.finished && file.enabled && (file.speed_bytes_per_second || 0) > 0 && etaText(file.eta_seconds) && (
+                <span>{etaText(file.eta_seconds)}</span>
+              )}
             </div>
 
             <ProgressBar
+              label={`Download progress for ${safeText(file.name)}`}
               value={filePercent(file)}
               loaded={file.bytes_loaded}
               total={file.bytes_total}
@@ -226,7 +256,7 @@ function PackageCard({ item }: { item: DownloadPackage }) {
 
 function PlacementRow({ item }: { item: Placement }) {
   return (
-    <div className="border-t border-slate-100 py-2">
+    <div className="min-w-0 border-t border-slate-100 py-2">
       <div className="break-all text-sm font-medium">
         {safeText(item.destination_name)}
       </div>
@@ -285,7 +315,7 @@ function SubmissionDetails({ item }: { item: Submission }) {
   }, [item.id, offset]);
 
   return (
-    <div className="mt-3 space-y-3 border-t border-slate-200 pt-3">
+    <div className="mt-3 min-w-0 space-y-3 border-t border-slate-200 bg-slate-50/70 pt-3">
       {error && (
         <p role="alert" className="text-sm text-red-700">
           Details unavailable. Previously displayed data may be stale.
@@ -306,7 +336,7 @@ function SubmissionDetails({ item }: { item: Submission }) {
         <PackageCard key={pkg.id} item={pkg} />
       ))}
 
-      <h4 className="text-sm font-semibold">Placed media</h4>
+      <h4 className="border-t border-slate-200 pt-3 text-sm font-semibold">Placed media</h4>
 
       {placements?.data.map(file => (
         <PlacementRow key={file.id} item={file} />
@@ -331,52 +361,55 @@ function SubmissionDetails({ item }: { item: Submission }) {
 function SubmissionCard({ item }: { item: Submission }) {
   const [expanded, setExpanded] = useState(false);
   const progress = item.live?.progress;
+  const status = item.live?.state && item.state === "active"
+    ? item.live.state : item.state;
+  const statusLabel = labels[status] || "Status unavailable";
+  const shownFiles = progress && progress.total_files > 0
+    ? progress.total_files : item.known_download_files;
 
   return (
-    <article className={panel}>
+    <article className={`${panel} min-w-0 overflow-hidden ${status === "attention_required" || status === "evidence_unavailable" ? "border-l-4 border-l-amber-400" : ""}`}>
       <button
         type="button"
-        className="flex w-full items-start gap-3 text-left"
+        className="flex w-full min-w-0 flex-wrap items-start gap-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 sm:flex-nowrap"
         aria-expanded={expanded}
         onClick={() => setExpanded(value => !value)}
       >
-        <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+        <span aria-hidden="true" className="mt-0.5 text-slate-500">{expanded ? "▾" : "▸"}</span>
 
         <span className="min-w-0 flex-1">
-          <span className="block break-words font-semibold">
+          <span className="block break-all font-semibold leading-snug text-slate-950">
             {safeText(item.name)}
           </span>
 
-          <span className="block text-xs text-slate-500">
-            {item.library} · {item.placed_files} media placed
-            {item.contains_archives && " · Archive submission"}
+          <span className="mt-1 block text-xs leading-relaxed text-slate-500">
+            {item.library} · {shownFiles} known download files · {item.placed_files} media placed
+            {item.expected_archive_media !== null && !item.completed_at &&
+              ` of ${item.expected_archive_media} expected`}
+            {item.contains_archives && " · Archives"}
           </span>
         </span>
 
-        <span className="text-right text-xs font-medium text-slate-600">
-          {labels[item.state] || "Status unavailable"}
+        <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${statusStyle[status] || "bg-slate-50 text-slate-700 ring-slate-200"}`}>
+          {statusLabel}
         </span>
       </button>
 
-      <div className="mt-3 space-y-2">
-        {progress && <DownloadProgress progress={progress} />}
-
-        {item.completed_at && (
-          <div className="text-xs text-slate-500">
-            Completed {dateText(item.completed_at)}
-            {" · "}
-            {item.jd2_removed_at
-              ? "JD2 records cleared"
-              : "JD2 record cleanup pending"}
-          </div>
+      <div className="mt-2 space-y-2 pl-5">
+        {progress && !item.completed_at && <DownloadProgress progress={progress} />}
+        {(status === "extraction_active" || status === "awaiting_extraction") && (
+          <p className="text-xs font-medium text-violet-800">
+            {statusLabel} · Extraction progress unavailable
+          </p>
         )}
 
-        {item.expected_archive_media !== null &&
-          !item.completed_at && (
-            <div className="text-xs text-slate-500">
-              {item.placed_files} / {item.expected_archive_media} expected media placed
-            </div>
-          )}
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500">
+          <span>Submitted {dateText(item.created_at)}</span>
+          {item.completed_at && <span>Completed {dateText(item.completed_at)}</span>}
+          {item.completed_at && <span>{item.jd2_removed_at
+            ? "JD2 records cleared"
+            : "JD2 record cleanup pending"}</span>}
+        </div>
       </div>
 
       {expanded && <SubmissionDetails item={item} />}
@@ -426,21 +459,26 @@ function Section({
   title,
   children,
   count,
+  action,
 }: {
   title: string;
   children: ReactNode;
   count?: number;
+  action?: ReactNode;
 }) {
   return (
-    <section className="space-y-3">
-      <h2 className="text-lg font-semibold">
-        {title}
-        {count !== undefined && (
-          <span className="ml-2 text-sm font-normal text-slate-500">
-            ({count} on page)
-          </span>
-        )}
-      </h2>
+    <section className="min-w-0 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-bold text-slate-900">
+          {title}
+          {count !== undefined && (
+            <span className="ml-2 rounded-full bg-slate-200 px-2 py-0.5 align-middle text-xs font-medium text-slate-600">
+              {count} on page
+            </span>
+          )}
+        </h2>
+        {action}
+      </div>
       {children}
     </section>
   );
@@ -459,6 +497,7 @@ function SubmissionForm({
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState("");
   const [uncertain, setUncertain] = useState(false);
+  const [expanded, setExpanded] = useState(true);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -501,28 +540,37 @@ function SubmissionForm({
   }
 
   return (
-    <form onSubmit={submit} className={`${panel} space-y-3`}>
-      <h2 className="text-lg font-semibold">Submit download</h2>
+    <form onSubmit={submit} className={`${panel} min-w-0 space-y-3`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-lg font-bold">Submit download</h2>
+          <p className="text-xs text-slate-500">Add a movie, season, or concert.</p>
+        </div>
+        <button type="button" className={button} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+          {expanded ? "Hide form" : "Show form"}
+        </button>
+      </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="space-y-1 text-sm">
-          <span>Name</span>
+      {expanded && <>
+      <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <label className="min-w-0 space-y-1 text-sm">
+          <span className="font-medium">Name</span>
           <input
             required
             maxLength={250}
             value={name}
             onChange={event => setName(event.target.value)}
-            className="block w-full rounded-lg border border-slate-300 p-2"
+            className="input block min-w-0"
             placeholder="Movie, season or concert"
           />
         </label>
 
-        <label className="space-y-1 text-sm">
-          <span>Library</span>
+        <label className="min-w-0 space-y-1 text-sm">
+          <span className="font-medium">Library</span>
           <select
             value={library}
             onChange={event => setLibrary(event.target.value as PlexLibrary)}
-            className="block w-full rounded-lg border border-slate-300 p-2"
+            className="input block min-w-0"
           >
             <option value="Movies">Movies</option>
             <option value="TV">TV</option>
@@ -532,32 +580,34 @@ function SubmissionForm({
       </div>
 
       <label className="block space-y-1 text-sm">
-        <span>Download links</span>
+        <span className="font-medium">Download links</span>
         <textarea
           required
           maxLength={200000}
           rows={4}
           value={urls}
           onChange={event => setUrls(event.target.value)}
-          className="block w-full rounded-lg border border-slate-300 p-2"
+          className="input block min-w-0 resize-y"
           placeholder="One link per line"
         />
       </label>
 
-      <p className="text-xs text-slate-500">
-        All links entered here will belong to one submission.
-      </p>
-
-      <button
-        type="submit"
-        disabled={
-          !available || submitting || uncertain ||
-          !name.trim() || !urls.trim()
-        }
-        className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
-      >
-        {submitting ? "Submitting…" : "Submit download"}
-      </button>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-slate-500">
+          All links entered here will belong to one submission.
+        </p>
+        <button
+          type="submit"
+          disabled={
+            !available || submitting || uncertain ||
+            !name.trim() || !urls.trim()
+          }
+          className="rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50"
+        >
+          {submitting ? "Submitting…" : "Submit download"}
+        </button>
+      </div>
+      </>}
 
       {message && (
         <p role="status" className="text-sm">{message}</p>
@@ -681,7 +731,7 @@ function HistoryPanel() {
   );
 }
 
-export default function PlexMonitorV2() {
+export default function PlexMonitorV2({ onReturnToLegacy }: { onReturnToLegacy: () => void }) {
   const [active, setActive] = useState<Page<Submission> | null>(null);
   const [attention, setAttention] = useState<Page<Submission> | null>(null);
   const [completed, setCompleted] = useState<Page<Submission> | null>(null);
@@ -756,14 +806,18 @@ export default function PlexMonitorV2() {
     refresh,
   ]);
 
+  const activeReady = active?.offset === activeOffset;
+  const attentionReady = attention?.offset === attentionOffset;
+  const completedReady = completed?.offset === completedOffset;
+
   const activeItems =
-    active?.offset === activeOffset ? active.data : [];
+    activeReady && active ? active.data : [];
 
   const attentionItems =
-    attention?.offset === attentionOffset ? attention.data : [];
+    attentionReady && attention ? attention.data : [];
 
   const completedItems =
-    completed?.offset === completedOffset ? completed.data : [];
+    completedReady && completed ? completed.data : [];
 
   const processing = activeItems.filter(
     item => item.state === "awaiting_worker",
@@ -783,18 +837,28 @@ export default function PlexMonitorV2() {
   const refreshDashboard = () => setRefresh(value => value + 1);
 
   return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Plex Monitor</h1>
-          <p className="text-sm text-slate-500">
+    <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 text-slate-950 sm:px-6 lg:px-8 lg:py-8">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-black tracking-tight sm:text-3xl">Plex Monitor</h1>
+          <p className="mt-1 text-sm text-slate-600">
             Submission-based download tracking
           </p>
         </div>
 
-        <button type="button" className={button} onClick={refreshDashboard}>
-          Refresh
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={button} onClick={refreshDashboard}>
+            Refresh
+          </button>
+          <button type="button" className={button} onClick={onReturnToLegacy}>
+            Return to legacy monitor
+          </button>
+        </div>
+        <p className="w-full text-xs text-slate-500">
+          {lastUpdated
+            ? `Last refreshed: ${dateText(lastUpdated)}`
+            : "Waiting for the first successful refresh"}
+        </p>
       </header>
 
       {error && (
@@ -804,25 +868,22 @@ export default function PlexMonitorV2() {
         </div>
       )}
 
-      <p className="text-xs text-slate-500">
-        {lastUpdated
-          ? `Last refreshed: ${dateText(lastUpdated)}`
-          : "Waiting for the first successful refresh"}
-      </p>
-
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 min-[390px]:grid-cols-2 lg:grid-cols-4">
         {[
-          ["Active downloads", active ? downloading.length : null],
-          ["Awaiting processor", active ? processing.length : null],
-          ["Attention required", attention && active ? needsAttention.length : null],
-          ["Completed", historyWindow === "none"
+          { label: "Active downloads", count: activeReady ? downloading.length : null, icon: "↓", color: "bg-blue-50 text-blue-700" },
+          { label: "Awaiting processor", count: activeReady ? processing.length : null, icon: "◷", color: "bg-indigo-50 text-indigo-700" },
+          { label: "Attention required", count: attentionReady && activeReady ? needsAttention.length : null, icon: "!", color: "bg-amber-50 text-amber-800" },
+          { label: "Completed", count: historyWindow === "none"
             ? "Hidden"
-            : completed ? completedItems.length : null],
-        ].map(([label, count]) => (
-          <div key={label} className={panel}>
-            <div className="text-sm text-slate-600">{label}</div>
-            <div className="mt-1 text-2xl font-semibold">{count ?? "—"}</div>
-            <div className="text-xs text-slate-500">Current page</div>
+            : completedReady ? completedItems.length : null, icon: "✓", color: "bg-emerald-50 text-emerald-700" },
+        ].map(({ label, count, icon, color }) => (
+          <div key={label} className={`${panel} flex min-w-0 items-start justify-between gap-2 py-3`}>
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-slate-600 sm:text-sm">{label}</div>
+              <div className="mt-1 text-2xl font-bold leading-none">{count ?? "—"}</div>
+              <div className="mt-1 text-xs text-slate-500">{label === "Completed" && historyWindow === "none" ? "Filtered out" : "Current page"}</div>
+            </div>
+            <span aria-hidden="true" className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-base font-bold ${color}`}>{icon}</span>
           </div>
         ))}
       </div>
@@ -832,34 +893,40 @@ export default function PlexMonitorV2() {
         onSubmitted={refreshDashboard}
       />
 
-      <Section title="Active downloads" count={active ? downloading.length : undefined}>
-        {active && !error && downloading.length === 0 && (
+      <Section title="Active downloads" count={activeReady ? downloading.length : undefined}>
+        {activeReady && !error && downloading.length === 0 && (
           <EmptySection message="No active downloads on this page." />
         )}
 
-        {downloading.map(item => (
-          <SubmissionCard key={item.id} item={item} />
-        ))}
+        <div className="grid min-w-0 gap-3 lg:grid-cols-2">
+          {downloading.map(item => (
+            <SubmissionCard key={item.id} item={item} />
+          ))}
+        </div>
       </Section>
 
-      <Section title="Processing queue" count={active ? processing.length : undefined}>
-        {active && !error && processing.length === 0 && (
+      <Section title="Processing queue" count={activeReady ? processing.length : undefined}>
+        {activeReady && !error && processing.length === 0 && (
           <EmptySection message="No submissions awaiting the processor on this page." />
         )}
 
-        {processing.map(item => (
-          <SubmissionCard key={item.id} item={item} />
-        ))}
+        <div className="grid min-w-0 gap-3 lg:grid-cols-2">
+          {processing.map(item => (
+            <SubmissionCard key={item.id} item={item} />
+          ))}
+        </div>
       </Section>
 
-      <Section title="Attention required" count={attention && active ? needsAttention.length : undefined}>
-        {attention && active && !error && needsAttention.length === 0 && (
+      <Section title="Attention required" count={attentionReady && activeReady ? needsAttention.length : undefined}>
+        {attentionReady && activeReady && !error && needsAttention.length === 0 && (
           <EmptySection message="No attention items on this page." />
         )}
 
-        {needsAttention.map(item => (
-          <SubmissionCard key={item.id} item={item} />
-        ))}
+        <div className="grid min-w-0 gap-3 lg:grid-cols-2">
+          {needsAttention.map(item => (
+            <SubmissionCard key={item.id} item={item} />
+          ))}
+        </div>
       </Section>
 
       {active && active.offset === activeOffset &&
@@ -885,19 +952,18 @@ export default function PlexMonitorV2() {
       <Section
         title="Completed submissions"
         count={
-          completed && historyWindow !== "none"
+          completedReady && historyWindow !== "none"
             ? completedItems.length
             : undefined
         }
-      >
-        <label className="flex flex-wrap items-center gap-2 text-sm">
+        action={<label className="flex flex-wrap items-center gap-2 text-sm">
           <span>Show completed:</span>
           <select
             value={historyWindow}
             onChange={event =>
               changeHistoryWindow(event.target.value as HistoryWindow)
             }
-            className="rounded-lg border border-slate-300 bg-white p-2"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2"
           >
             {historyWindows.map(option => (
               <option key={option.value} value={option.value}>
@@ -905,23 +971,25 @@ export default function PlexMonitorV2() {
               </option>
             ))}
           </select>
-        </label>
-
+        </label>}
+      >
         {historyWindow === "none" ? (
           <EmptySection message="Completed submissions hidden. Permanent history remains available below." />
         ) : (
           <>
-            {!completed && !error && (
+            {!completedReady && !error && (
               <EmptySection message="Loading completed submissions…" />
             )}
 
-            {completed && !error && completedItems.length === 0 && (
+            {completedReady && !error && completedItems.length === 0 && (
               <EmptySection message="No completed submissions on this page within the selected window." />
             )}
 
-            {completedItems.map(item => (
-              <SubmissionCard key={item.id} item={item} />
-            ))}
+            <div className="grid min-w-0 gap-3 lg:grid-cols-2">
+              {completedItems.map(item => (
+                <SubmissionCard key={item.id} item={item} />
+              ))}
+            </div>
 
             {completed && completed.offset === completedOffset && (
               <Pagination page={completed} onChange={setCompletedOffset} />
@@ -942,6 +1010,6 @@ export default function PlexMonitorV2() {
 
         {showHistory && <HistoryPanel />}
       </Section>
-    </div>
+    </main>
   );
 }

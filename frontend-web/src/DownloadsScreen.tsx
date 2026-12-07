@@ -436,21 +436,21 @@ function LegacyDownloadsScreen() {
 export default function DownloadsScreen() {
   const [preview, setPreview] = useState(true);
 
-  return (
+  return preview ? (
+    <PlexMonitorV2 onReturnToLegacy={() => setPreview(false)} />
+  ) : (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3">
-        <span className="text-xs text-slate-600">
-          {preview ? "Plex Monitor" : "Legacy Plex monitor"}
-        </span>
+        <span className="text-xs text-slate-600">Legacy Plex monitor</span>
         <button
           type="button"
           className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
-          onClick={() => setPreview(value => !value)}
+          onClick={() => setPreview(true)}
         >
-          {preview ? "Return to legacy monitor" : "Open Plex Monitor"}
+          Open Plex Monitor
         </button>
       </div>
-      {preview ? <PlexMonitorV2 /> : <LegacyDownloadsScreen />}
+      <LegacyDownloadsScreen />
     </div>
   );
 }
