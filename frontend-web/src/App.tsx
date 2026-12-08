@@ -6,7 +6,7 @@ import { AuthProvider, useAuth } from "./auth/AuthProvider";
 import { refreshAuthenticatedUser } from "./auth/firebaseAuth";
 import { loadQuickAccess, saveQuickAccess } from "./api/quickAccessApi";
 import DraftCompanionScreen from "./DraftCompanionScreen";
-import DownloadsScreen from "./DownloadsScreen";
+import PlexMonitorV2 from "./PlexMonitorV2";
 import FitnessScreen from "./FitnessScreen";
 import FitnessChallengesScreen from "./FitnessChallengesScreen";
 import FinanceScreen from "./FinanceScreen";
@@ -553,7 +553,7 @@ function PrivateApp() {
   if (path === "/portal/downloads" || path.startsWith("/portal/downloads/")) {
     return (
       <PortalLayout>
-        <DownloadsScreen />
+        <PlexMonitorV2 />
       </PortalLayout>
     );
   }

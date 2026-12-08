@@ -731,7 +731,7 @@ function HistoryPanel() {
   );
 }
 
-export default function PlexMonitorV2({ onReturnToLegacy }: { onReturnToLegacy: () => void }) {
+export default function PlexMonitorV2() {
   const [active, setActive] = useState<Page<Submission> | null>(null);
   const [attention, setAttention] = useState<Page<Submission> | null>(null);
   const [completed, setCompleted] = useState<Page<Submission> | null>(null);
@@ -849,9 +849,6 @@ export default function PlexMonitorV2({ onReturnToLegacy }: { onReturnToLegacy: 
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={button} onClick={refreshDashboard}>
             Refresh
-          </button>
-          <button type="button" className={button} onClick={onReturnToLegacy}>
-            Return to legacy monitor
           </button>
         </div>
         <p className="w-full text-xs text-slate-500">
