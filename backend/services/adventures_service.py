@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import date, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from dateutil.relativedelta import relativedelta
 from psycopg2.extras import RealDictCursor
 
 from backend.database.database import get_db_conn, put_db_conn
@@ -541,8 +542,89 @@ def calendar(user_id, start, end):
     return [{k: present_trip(row, local_today)[k] for k in fields} for row in rows]
 
 
+def _nights_in_window(intervals, start, end):
+    """Count calendar nights in the union of half-open trip and stay ranges."""
+    clipped = sorted((max(arrival, start), min(departure, end))
+                     for arrival, departure in intervals
+                     if arrival is not None and departure is not None
+                     and arrival < end and departure > start and arrival < departure)
+    total = 0
+    last_end = start
+    for arrival, departure in clipped:
+        if departure > last_end:
+            total += (departure - max(arrival, last_end)).days
+            last_end = departure
+    return total
+
+
+def _rolling_summaries(cur, user_id, local_today):
+    past_start = local_today - relativedelta(months=12)
+    future_end = local_today + relativedelta(months=12)
+    cur.execute("""SELECT t.id,t.arrival_date,t.departure_date,t.intent,t.destination,t.campground_id,
+            s.campground_id AS stay_campground_id,s.arrival_date AS stay_arrival_date,
+            s.departure_date AS stay_departure_date
+        FROM public.adventures_trips t LEFT JOIN public.adventures_stays s ON s.trip_id=t.id
+        WHERE """ + READABLE_TRIP + """ AND t.intent<>'Cancelled' AND (
+            (t.arrival_date<%s AND t.departure_date>=%s) OR
+            EXISTS (SELECT 1 FROM public.adventures_stays ws WHERE ws.trip_id=t.id
+                AND ws.arrival_date<%s AND ws.departure_date>=%s))
+        ORDER BY t.id""",
+        (user_id, user_id, future_end, past_start, future_end, past_start))
+    trips = {}
+    for row in cur.fetchall():
+        trip = trips.setdefault(row["id"], {"row": row, "stays": []})
+        if row["stay_campground_id"] is not None:
+            trip["stays"].append((row["stay_campground_id"], row["stay_arrival_date"],
+                                  row["stay_departure_date"]))
+
+    completed = planned = booked = considering = past_nights = future_nights = 0
+    visited = set()
+    destinations = set()
+    next_arrival = None
+    for trip in trips.values():
+        row = trip["row"]
+        arrival, departure = row["arrival_date"], row["departure_date"]
+        intervals = [(arrival, departure)] + [(a, d) for _, a, d in trip["stays"]]
+        past_nights += _nights_in_window(intervals, past_start, local_today)
+        future_nights += _nights_in_window(intervals, local_today, future_end)
+        if departure is not None and past_start <= departure < local_today:
+            completed += 1
+        for campground_id, stay_arrival, stay_departure in trip["stays"]:
+            if (stay_arrival is not None and stay_arrival < local_today
+                    and past_start <= stay_departure < local_today):
+                visited.add(campground_id)
+        if arrival is None or not local_today <= arrival < future_end:
+            continue
+        if row["intent"] == "Planned":
+            planned += 1
+        elif row["intent"] == "Booked":
+            booked += 1
+        elif row["intent"] == "Considering":
+            considering += 1
+        if next_arrival is None or arrival < next_arrival:
+            next_arrival = arrival
+        campgrounds = {campground_id for campground_id, stay_arrival, stay_departure in trip["stays"]
+                       if stay_arrival is None or (stay_arrival < future_end and stay_departure >= local_today)}
+        if campgrounds:
+            destinations.update(("campground", value) for value in campgrounds)
+        elif row["campground_id"] is not None:
+            destinations.add(("campground", row["campground_id"]))
+        elif row["destination"] and row["destination"].strip():
+            destinations.add(("text", " ".join(row["destination"].split()).casefold()))
+    return (
+        {"start_date": past_start, "end_date": local_today, "adventures_completed": completed,
+         "nights_away": past_nights, "unique_campgrounds_visited": len(visited)},
+        {"start_date": local_today, "end_date": future_end, "planned_adventures": planned,
+         "booked_adventures": booked, "adventures_under_consideration": considering,
+         "nights_planned": future_nights, "unique_destinations_planned": len(destinations),
+         "days_until_next_adventure": (next_arrival - local_today).days if next_arrival else None},
+    )
+
+
 def dashboard(user_id, year, upcoming_limit):
     local_today = today()
+    if year is None:
+        year = local_today.year
     with transaction() as cur:
         cur.execute(TRIP_SELECT + " WHERE " + READABLE_TRIP + " AND t.intent<>'Cancelled' AND t.arrival_date>%s ORDER BY t.arrival_date,t.id LIMIT %s", (user_id, user_id, local_today, upcoming_limit))
         upcoming = [present_trip(dict(x), local_today) for x in cur.fetchall()]
@@ -566,7 +648,9 @@ def dashboard(user_id, year, upcoming_limit):
              user_id,user_id,local_today,date(year,1,1),date(year+1,1,1),
              user_id,user_id,date(year,1,1),date(year+1,1,1)))
         summary = {"year": year, **dict(cur.fetchone())}
-    return {"next_trip": upcoming[0] if upcoming else None, "active": active, "upcoming": upcoming, "summary": summary}
+        looking_back, looking_ahead = _rolling_summaries(cur, user_id, local_today)
+    return {"next_trip": upcoming[0] if upcoming else None, "active": active, "upcoming": upcoming,
+            "summary": summary, "looking_back": looking_back, "looking_ahead": looking_ahead}
 
 
 def list_child(user_id, trip_id, table, order, limit=100, offset=0):

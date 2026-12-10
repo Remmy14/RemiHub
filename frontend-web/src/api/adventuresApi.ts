@@ -24,12 +24,15 @@ export type Journal = { overall_summary: string | null; favorite_part: string | 
 export type Rating = { overall: number | null; campsite_quality: number | null; facilities: number | null; activities: number | null; family_friendliness: number | null; would_return: string | null; review: string | null };
 export type Choice = { id: string; display_name: string | null; email: string };
 export type CalendarEntry = { id: string; title: string; arrival_date: string; departure_date: string; intent: string; state: string };
-export type Dashboard = { next_trip: Trip | null; active: Trip[]; upcoming: Trip[]; summary: { year: number; total_planned: number; upcoming: number; active: number; completed: number; planned_nights: number; completed_nights: number; distinct_visited_campgrounds: number } };
+export type Dashboard = { next_trip: Trip | null; active: Trip[]; upcoming: Trip[];
+  summary: { year: number; total_planned: number; upcoming: number; active: number; completed: number; planned_nights: number; completed_nights: number; distinct_visited_campgrounds: number };
+  looking_back: { start_date: string; end_date: string; adventures_completed: number; nights_away: number; unique_campgrounds_visited: number };
+  looking_ahead: { start_date: string; end_date: string; planned_adventures: number; booked_adventures: number; adventures_under_consideration: number; nights_planned: number; unique_destinations_planned: number; days_until_next_adventure: number | null } };
 
 type Envelope<T> = { success: true; data: T };
 const api = async <T,>(path: string, options?: RequestInit) => (await apiRequest<Envelope<T>>(path, { cache: "no-store", ...options })).data;
 export const adventures = {
-  dashboard: (year: number) => api<Dashboard>(`/adventures/dashboard?year=${year}`),
+  dashboard: (year?: number) => api<Dashboard>(`/adventures/dashboard${year === undefined ? "" : `?year=${year}`}`),
   calendar: (month: string) => api<CalendarEntry[]>(`/adventures/calendar?month=${month}`),
   trips: (kind = "all", year?: number, offset = 0) => api<Page<Trip>>(`/adventures/trips?kind=${kind}&limit=100&offset=${offset}${year ? `&year=${year}` : ""}`),
   trip: (id: string) => api<Trip>(`/adventures/trips/${encodeURIComponent(id)}`),

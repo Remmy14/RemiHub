@@ -207,11 +207,32 @@ class YearSummary(Request):
     distinct_visited_campgrounds: int
 
 
+class LookingBack(Request):
+    start_date: date
+    end_date: date
+    adventures_completed: int
+    nights_away: int
+    unique_campgrounds_visited: int
+
+
+class LookingAhead(Request):
+    start_date: date
+    end_date: date
+    planned_adventures: int
+    booked_adventures: int
+    adventures_under_consideration: int
+    nights_planned: int
+    unique_destinations_planned: int
+    days_until_next_adventure: int | None
+
+
 class Dashboard(Request):
     next_trip: TripOut | None
     active: list[TripOut]
     upcoming: list[TripOut]
     summary: YearSummary
+    looking_back: LookingBack
+    looking_ahead: LookingAhead
 
 
 class ActivityInput(Request):

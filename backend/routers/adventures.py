@@ -95,7 +95,7 @@ def _identity(principal):
 
 
 @router.get("/dashboard", response_model=m.Envelope[m.Dashboard])
-def dashboard(year: int = Query(..., ge=1, le=9998), upcoming_limit: int = Query(20, ge=1, le=100),
+def dashboard(year: int | None = Query(None, ge=1, le=9998), upcoming_limit: int = Query(20, ge=1, le=100),
               principal: AuthenticatedPrincipal = Depends(require_current_principal)):
     return _call(service.dashboard, _identity(principal), year, upcoming_limit)
 

@@ -126,6 +126,79 @@ class AdventureCalendarTests(unittest.TestCase):
         self.assertNotIn("st.arrival_date>=%s", cur.queries[2][0])
         self.assertIn("intent<>'Cancelled'", cur.queries[2][0])
         self.assertEqual(cur.queries[2][1][-2:], (date(2026, 1, 1), date(2027, 1, 1)))
+        self.assertEqual(result["looking_back"]["adventures_completed"], 0)
+        self.assertIsNone(result["looking_ahead"]["days_until_next_adventure"])
+        self.assertEqual(cur.queries[3][1][:2], (USER.id, USER.id))
+
+    def test_rolling_dashboard_windows_stays_intents_and_access(self):
+        def row(trip_id, arrival, departure, intent, destination=None, campground=None,
+                stay_campground=None, stay_arrival=None, stay_departure=None):
+            return {"id": trip_id, "arrival_date": arrival, "departure_date": departure,
+                    "intent": intent, "destination": destination, "campground_id": campground,
+                    "stay_campground_id": stay_campground, "stay_arrival_date": stay_arrival,
+                    "stay_departure_date": stay_departure}
+        rows = [
+            row(1, date(2025, 12, 30), date(2026, 1, 2), "Booked",
+                stay_campground="a", stay_arrival=date(2025, 12, 30), stay_departure=date(2026, 1, 1)),
+            row(1, date(2025, 12, 30), date(2026, 1, 2), "Booked",
+                stay_campground="b", stay_arrival=date(2026, 1, 1), stay_departure=date(2026, 1, 2)),
+            row(2, date(2025, 1, 1), date(2025, 1, 10), "Planned"),
+            row(3, date(2026, 12, 30), date(2027, 1, 11), "Planned",
+                stay_campground="c", stay_arrival=date(2026, 12, 30), stay_departure=date(2027, 1, 2)),
+            row(3, date(2026, 12, 30), date(2027, 1, 11), "Planned",
+                stay_campground="d", stay_arrival=date(2027, 1, 2), stay_departure=date(2027, 1, 11)),
+            row(4, date(2026, 1, 11), date(2026, 1, 12), "Booked", destination="  Lake  "),
+            row(5, date(2026, 1, 10), date(2026, 1, 10), "Considering", destination="lake"),
+            row(6, date(2027, 1, 10), date(2027, 1, 11), "Booked", destination="Outside"),
+        ]
+        class Cursor:
+            def execute(self, sql, args): self.sql, self.args = sql, args
+            def fetchall(self): return rows
+        cur = Cursor()
+        back, ahead = service._rolling_summaries(cur, USER.id, date(2026, 1, 10))
+        self.assertEqual((back["start_date"], back["end_date"]), (date(2025, 1, 10), date(2026, 1, 10)))
+        self.assertEqual((back["adventures_completed"], back["nights_away"], back["unique_campgrounds_visited"]), (2, 3, 2))
+        self.assertEqual((ahead["start_date"], ahead["end_date"]), (date(2026, 1, 10), date(2027, 1, 10)))
+        self.assertEqual((ahead["planned_adventures"], ahead["booked_adventures"],
+                          ahead["adventures_under_consideration"]), (1, 1, 1))
+        self.assertEqual((ahead["nights_planned"], ahead["unique_destinations_planned"],
+                          ahead["days_until_next_adventure"]), (12, 3, 0))
+        self.assertIn(service.READABLE_TRIP, cur.sql)
+        self.assertEqual(cur.args[:2], (USER.id, USER.id))
+        self.assertNotIn("JOIN public.adventures_trip_attendees", cur.sql)
+
+    def test_rolling_nights_clip_and_merge_overlap(self):
+        intervals = [(date(2026, 2, 27), date(2026, 3, 3)),
+                     (date(2026, 2, 28), date(2026, 3, 2)),
+                     (date(2026, 3, 3), date(2026, 3, 4))]
+        self.assertEqual(service._nights_in_window(intervals, date(2026, 3, 1), date(2026, 3, 4)), 3)
+        self.assertEqual(service._nights_in_window(intervals, date(2026, 3, 4), date(2026, 3, 5)), 0)
+
+    def test_rolling_visited_campgrounds_require_completed_stays(self):
+        rows = []
+        for trip_id, departure in enumerate((date(2026, 1, 9), date(2026, 1, 10),
+                                             date(2026, 1, 11)), start=1):
+            rows.append({"id": trip_id, "arrival_date": date(2026, 1, 7),
+                         "departure_date": date(2026, 1, 12), "intent": "Booked",
+                         "destination": None, "campground_id": None,
+                         "stay_campground_id": f"camp-{trip_id}",
+                         "stay_arrival_date": date(2026, 1, 7),
+                         "stay_departure_date": departure})
+        class Cursor:
+            def execute(self, _sql, _args): pass
+            def fetchall(self): return rows
+        self.assertEqual(service._rolling_summaries(Cursor(), USER.id, date(2026, 1, 10))[0]
+                         ["unique_campgrounds_visited"], 1)
+        self.assertEqual(service._rolling_summaries(Cursor(), USER.id, date(2026, 1, 11))[0]
+                         ["unique_campgrounds_visited"], 2)
+
+    def test_rolling_months_handle_leap_day(self):
+        class Cursor:
+            def execute(self, _sql, _args): pass
+            def fetchall(self): return []
+        back, ahead = service._rolling_summaries(Cursor(), USER.id, date(2024, 2, 29))
+        self.assertEqual(back["start_date"], date(2023, 2, 28))
+        self.assertEqual(ahead["end_date"], date(2025, 2, 28))
 
     def test_stay_wire_dates_and_order_contract(self):
         with self.assertRaises(ValueError):

@@ -10,7 +10,6 @@ const tripLink = (id: string) => `${base}/trips/${id}`;
 const fmt = (value: string | null) => value ? new Date(`${value}T12:00:00`).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" }) : "Dates to be decided";
 const brief = (value: string | null) => value ? new Date(`${value}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "Someday";
 const err = (value: unknown) => value instanceof Error ? value.message : "Unable to load Adventures.";
-const yearNow = new Date().getFullYear();
 const safeExternal = (value: string | null) => value && /^https?:\/\//i.test(value) ? value : null;
 
 function PhotoImage({ path, alt, className }: { path: string | null; alt: string; className?: string }) {
@@ -35,14 +34,29 @@ function Nav() { return <nav className="adventures-nav" aria-label="Adventures s
 function Shell({ children }: { children: ReactNode }) { return <main className="adventures-shell"><header className="adventures-top"><a className="adventures-brand" href={base}>✦ &nbsp; Adventures</a><Nav /></header>{children}</main>; }
 function Overview() {
   const [data, setData] = useState<Dashboard | null>(null); const [history, setHistory] = useState<Trip[]>([]); const [error, setError] = useState("");
-  useEffect(() => { Promise.all([adventures.dashboard(yearNow), allPages(offset => adventures.trips("historical", undefined, offset))]).then(([d,h]) => {setData(d);setHistory(h.slice(0,6));}).catch(e => setError(err(e))); }, []);
+  useEffect(() => {
+    let active = true; let requestVersion = 0;
+    const refresh = () => {
+      const version = ++requestVersion;
+      adventures.dashboard().then(d => { if (active && version === requestVersion) { setData(d); setError(""); } }).catch(e => { if (active && version === requestVersion) setError(err(e)); });
+    };
+    refresh();
+    allPages(offset => adventures.trips("historical", undefined, offset)).then(h => { if (active) setHistory(h.slice(0,6)); }).catch(e => { if (active) setError(err(e)); });
+    const onFocus = () => refresh();
+    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 300000);
+    return () => { active = false; window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onVisible); window.clearInterval(timer); };
+  }, []);
   if (error) return <p role="alert" className="adventures-error">{error}</p>;
   if (!data) return <p className="adventures-loading">Gathering your adventures…</p>;
   const hero = data.active[0] || data.next_trip;
   return <><div className="adventures-heading"><div><span className="adventures-kicker">A little farther, together</span><h1>Every journey has a story.</h1><p>Plan the next getaway and revisit the places that became part of your family.</p></div><a className="adventures-button" href={`${base}/new`}>+ Plan an adventure</a></div>
   {hero ? <a className="adventures-hero" href={tripLink(hero.id)}><Cover trip={hero} className="adventures-hero-image"/><div className="adventures-hero-shade"/><div className="adventures-hero-copy"><span className="adventures-kicker">{hero.classification === "active" ? "Happening now" : "Your next adventure"}</span><h2>{hero.title}</h2><p>{hero.destination || hero.campground_name || "The journey starts here"}</p><strong>{hero.classification === "active" ? "Explore your trip" : hero.days_until_arrival === 0 ? "Leaving today" : `${hero.days_until_arrival} days to go`}</strong></div></a> : <div className="adventures-empty"><h2>Where to next?</h2><p>Your next adventure is waiting to be planned.</p><a href={`${base}/new`}>Start planning →</a></div>}
-  <div className="adventures-stats"><div><strong>{data.summary.total_planned}</strong><span>Trips this year</span></div><div><strong>{data.summary.upcoming}</strong><span>Coming up</span></div><div><strong>{data.summary.completed}</strong><span>Completed</span></div><div><strong>{data.summary.planned_nights}</strong><span>Nights planned</span></div><div><strong>{data.summary.completed_nights}</strong><span>Nights away</span></div><div><strong>{data.summary.distinct_visited_campgrounds}</strong><span>Campgrounds visited</span></div></div>
+  <Section title="Looking Ahead — Next 12 Months"><div className="adventures-stats adventures-summary"><div><strong>{data.looking_ahead.planned_adventures}</strong><span>Planned adventures</span></div><div><strong>{data.looking_ahead.booked_adventures}</strong><span>Booked adventures</span></div><div><strong>{data.looking_ahead.adventures_under_consideration}</strong><span>Under consideration</span></div><div><strong>{data.looking_ahead.nights_planned}</strong><span>Nights planned</span></div><div><strong>{data.looking_ahead.unique_destinations_planned}</strong><span>Unique destinations planned</span></div><div><strong>{data.looking_ahead.days_until_next_adventure ?? "—"}</strong><span>Days until next adventure</span></div></div></Section>
   <Section title="On the horizon"><div className="adventures-card-grid">{data.upcoming.length ? data.upcoming.slice(0,6).map(t => <TripCard key={t.id} trip={t}/>) : <p>Nothing on the calendar yet.</p>}</div></Section>
+  <Section title="Looking Back — Past 12 Months"><div className="adventures-stats adventures-summary"><div><strong>{data.looking_back.adventures_completed}</strong><span>Adventures completed</span></div><div><strong>{data.looking_back.nights_away}</strong><span>Nights away</span></div><div><strong>{data.looking_back.unique_campgrounds_visited}</strong><span>Unique campgrounds visited</span></div></div></Section>
   <Section title="Stories from the road"><div className="adventures-card-grid">{history.length ? history.map(t => <TripCard key={t.id} trip={t}/>) : <p>Your past adventures will appear here.</p>}</div><a className="adventures-text-link" href={`${base}/history`}>Explore all memories →</a></Section></>;
 }
 function Calendar() {
