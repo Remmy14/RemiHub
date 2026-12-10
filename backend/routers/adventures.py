@@ -150,6 +150,13 @@ def campground_visits(campground_id: UUID, limit: int = Query(50, ge=1, le=100),
     return _call(service.campground_visits, _identity(principal), str(campground_id), limit, offset)
 
 
+@router.get("/campgrounds/{campground_id}/stay-visits", response_model=m.Envelope[m.CampgroundStayVisits])
+def campground_stay_visits(campground_id: UUID, limit: int = Query(50, ge=1, le=100),
+                           offset: int = Query(0, ge=0),
+                           principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(service.campground_stay_visits, _identity(principal), str(campground_id), limit, offset)
+
+
 @router.get("/trips", response_model=m.Envelope[m.Page[m.TripOut]])
 def list_trips(kind: Literal["all", "upcoming", "active", "historical", "cancelled", "undated"] = "all",
                year: int | None = Query(None, ge=1, le=9998), limit: int = Query(50, ge=1, le=100),
@@ -187,6 +194,46 @@ def delete_trip(trip_id: UUID, principal: AuthenticatedPrincipal = Depends(requi
 def update_notes(trip_id: UUID, request: m.NotesPatch,
                  principal: AuthenticatedPrincipal = Depends(require_current_principal)):
     return _call(service.update_trip, _identity(principal), str(trip_id), _body(request, True))
+
+
+@router.get("/trips/{trip_id}/stays", response_model=m.Envelope[m.Page[m.StayOut]])
+def list_stays(trip_id: UUID, limit: int = Query(100, ge=1, le=200), offset: int = Query(0, ge=0),
+               principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(service.list_stays, _identity(principal), str(trip_id), limit, offset)
+
+
+@router.post("/trips/{trip_id}/stays", status_code=201, response_model=m.Envelope[m.StayOut])
+def create_stay(trip_id: UUID, request: m.StayInput,
+                principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(service.create_stay, _identity(principal), str(trip_id), _body(request))
+
+
+@router.get("/trips/{trip_id}/stays/{stay_id}", response_model=m.Envelope[m.StayOut])
+def get_stay(trip_id: UUID, stay_id: UUID, principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(service.get_stay, _identity(principal), str(trip_id), str(stay_id))
+
+
+@router.patch("/trips/{trip_id}/stays/{stay_id}", response_model=m.Envelope[m.StayOut])
+def update_stay(trip_id: UUID, stay_id: UUID, request: m.StayPatch,
+                principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(service.update_stay, _identity(principal), str(trip_id), str(stay_id), _body(request, True))
+
+
+@router.delete("/trips/{trip_id}/stays/{stay_id}", status_code=204)
+def delete_stay(trip_id: UUID, stay_id: UUID, principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    _call(service.delete_stay, _identity(principal), str(trip_id), str(stay_id))
+
+
+@router.get("/trips/{trip_id}/stays/{stay_id}/rating", response_model=m.Envelope[m.StayRatingOut | None])
+def get_stay_rating(trip_id: UUID, stay_id: UUID,
+                    principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(service.get_stay_rating, _identity(principal), str(trip_id), str(stay_id))
+
+
+@router.put("/trips/{trip_id}/stays/{stay_id}/rating", response_model=m.Envelope[m.StayRatingOut])
+def upsert_stay_rating(trip_id: UUID, stay_id: UUID, request: m.RatingInput,
+                       principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(service.upsert_stay_rating, _identity(principal), str(trip_id), str(stay_id), _body(request, True))
 
 
 @router.get("/trips/{trip_id}/activities", response_model=m.Envelope[m.Page[m.ActivityOut]])

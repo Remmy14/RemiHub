@@ -121,9 +121,70 @@ class AdventureCalendarTests(unittest.TestCase):
             result = service.dashboard(USER.id, 2026, 20)
         self.assertIsNone(result["next_trip"])
         self.assertEqual(result["summary"]["completed_nights"], 0)
-        self.assertIn("count(DISTINCT campground_id) FILTER (WHERE departure_date<%s)", cur.queries[2][0])
+        self.assertIn("count(DISTINCT s.campground_id) FROM public.adventures_stays", cur.queries[2][0])
+        self.assertIn("s.arrival_date>=%s AND s.arrival_date<%s", cur.queries[2][0])
+        self.assertNotIn("st.arrival_date>=%s", cur.queries[2][0])
         self.assertIn("intent<>'Cancelled'", cur.queries[2][0])
         self.assertEqual(cur.queries[2][1][-2:], (date(2026, 1, 1), date(2027, 1, 1)))
+
+    def test_stay_wire_dates_and_order_contract(self):
+        with self.assertRaises(ValueError):
+            models.StayInput(campground_id=TRIP, arrival_date="2026-11-20T00:00:00Z")
+        self.assertNotIn("departure_date", models.StayPatch(arrival_date=date(2026, 11, 20)).model_dump(exclude_unset=True))
+        self.assertIn("NULLS LAST", service.STAY_ORDER)
+        self.assertIn("/trips/{trip_id}/stays/{stay_id}/rating", [route.path.replace("/adventures", "") for route in adventures.router.routes])
+
+    def test_conflicting_overnights_allow_touching_dates_and_gaps(self):
+        class Cursor:
+            def __init__(self): self.calls = []; self.conflict = False
+            def execute(self, query, args): self.calls.append((query, args))
+            def fetchone(self): return {"exists": 1} if self.conflict else None
+        cur = Cursor()
+        service._check_stay_dates(cur, TRIP, {"arrival_date": date(2026, 11, 20), "departure_date": date(2026, 11, 23)})
+        self.assertIn("daterange", cur.calls[0][0])
+        self.assertIn("'[)'", cur.calls[0][0])
+        cur.conflict = True
+        with self.assertRaises(service.Conflict):
+            service._check_stay_dates(cur, TRIP, {"arrival_date": date(2026, 11, 21), "departure_date": date(2026, 11, 24)})
+        before = len(cur.calls)
+        service._check_stay_dates(cur, TRIP, {"arrival_date": date(2026, 11, 23), "departure_date": date(2026, 11, 23)})
+        self.assertEqual(len(cur.calls), before)
+
+    def test_legacy_full_edit_rejected_before_write_with_multiple_stays(self):
+        class Cursor:
+            def __init__(self): self.queries = []
+            def execute(self, query, args): self.queries.append(query)
+            def fetchall(self): return [{"id": TRIP}, {"id": UUID("33333333-3333-4333-8333-333333333333")}]
+        cur = Cursor()
+        @contextmanager
+        def tx(): yield cur
+        with patch.object(service, "transaction", tx), patch.object(service, "today", return_value=date(2026, 11, 16)), \
+             patch.object(service, "assert_trip", return_value=trip_row()):
+            with self.assertRaises(service.Conflict):
+                service.update_trip(USER.id, str(TRIP), {"title": "Changed", "campground_id": None})
+        self.assertFalse(any(query.startswith("UPDATE ") for query in cur.queries))
+
+    def test_legacy_history_does_not_use_stale_trip_rating(self):
+        class Cursor:
+            def __init__(self): self.query = ""; self.queries = []
+            def execute(self, query, args): self.query = query; self.queries.append(query)
+            def fetchone(self):
+                if "SELECT avg(" in self.query:
+                    return {"average": None, "count": 0}
+                if "FROM public.adventures_ratings" in self.query:
+                    return {"trip_id": TRIP, "overall": 5}
+                return None
+        cur = Cursor()
+        @contextmanager
+        def tx(): yield cur
+        page = {"items": [trip_row(campground_id=TRIP, campground_name="Remaining")],
+                "total": 1, "limit": 50, "offset": 0}
+        with patch.object(service, "transaction", tx), patch.object(service, "today", return_value=date(2026, 11, 30)), \
+             patch.object(service, "assert_campground", return_value={}), patch.object(service, "_page", return_value=page):
+            history = service.campground_visits(USER.id, str(TRIP), 50, 0)
+        self.assertIsNone(history["visits"]["items"][0]["rating"])
+        self.assertEqual(history["overall_recorded_count"], 0)
+        self.assertTrue(any("s.campground_id=t.campground_id" in query for query in cur.queries))
 
     def test_checklist_instantiation_is_single_copy(self):
         class Cursor:

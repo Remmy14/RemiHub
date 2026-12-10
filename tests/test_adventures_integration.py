@@ -2,7 +2,7 @@
 
 These tests never apply migrations. Set both REMIHUB_ADVENTURES_QA_TESTS=1 and
 REMIHUB_ADVENTURES_QA_DATABASE_URL to a disposable QA database with migration
-0023 already applied. No production database or implicit fallback is used.
+0041 already applied. No production database or implicit fallback is used.
 """
 from __future__ import annotations
 
@@ -46,9 +46,9 @@ class AdventuresDatabaseHttpTests(unittest.IsolatedAsyncioTestCase):
         cls.users = []
         with psycopg2.connect(cls.dsn) as conn:
             with conn.cursor() as cur:
-                cur.execute("SELECT to_regclass('public.adventures_photo_cleanup')")
+                cur.execute("SELECT to_regclass('public.adventures_stays')")
                 if cur.fetchone()[0] is None:
-                    raise RuntimeError("QA database must have Adventures migration 0023 applied")
+                    raise RuntimeError("QA database must have Adventures migration 0041 applied")
                 for _ in range(2):
                     identity = uuid4().hex
                     cur.execute("""INSERT INTO public.remihub_users(firebase_uid,email,display_name)
@@ -135,6 +135,98 @@ class AdventuresDatabaseHttpTests(unittest.IsolatedAsyncioTestCase):
                 conn.rollback()
         self.assertEqual((await self.request("DELETE", f"/adventures/trips/{trip_id}")).status_code, 204)
         self.assertEqual((await self.request("DELETE", f"/adventures/campgrounds/{campground_id}")).status_code, 204)
+
+    async def test_multiple_stays_dates_ratings_and_legacy_guard(self):
+        first = (await self.request("POST", "/adventures/campgrounds", json={"name": "First"})).json()["data"]["id"]
+        second = (await self.request("POST", "/adventures/campgrounds", json={"name": "Second"})).json()["data"]["id"]
+        trip = (await self.request("POST", "/adventures/trips", json={"title": "Two sites",
+            "campground_id": first, "arrival_date": "2026-11-20", "departure_date": "2026-11-26",
+            "confirmation_number": "original"})).json()["data"]
+        path = f"/adventures/trips/{trip['id']}"
+        stays = (await self.request("GET", path + "/stays")).json()["data"]["items"]
+        self.assertEqual(len(stays), 1)
+        self.assertEqual(stays[0]["confirmation_number"], "original")
+        self.assertEqual((await self.request("PATCH", path + f"/stays/{stays[0]['id']}",
+            json={"departure_date": "2026-11-23"})).status_code, 200)
+        add = await self.request("POST", path + "/stays", json={"campground_id": second,
+            "arrival_date": "2026-11-23", "departure_date": "2026-11-26", "confirmation_number": "second"})
+        self.assertEqual(add.status_code, 201, add.text)
+        second_stay = add.json()["data"]["id"]
+        self.assertEqual([x["campground_id"] for x in (await self.request("GET", path + "/stays")).json()["data"]["items"]], [first, second])
+        self.assertEqual((await self.request("PATCH", path, json={"title": "Safe", "campground_id": second})).status_code, 409)
+        self.assertEqual((await self.request("PATCH", path, json={"title": "Safe"})).status_code, 200)
+        self.assertEqual((await self.request("POST", path + "/stays", json={"campground_id": second,
+            "arrival_date": "2026-11-22", "departure_date": "2026-11-24"})).status_code, 409)
+        self.assertEqual((await self.request("PUT", path + f"/stays/{second_stay}/rating", json={"overall": 5})).status_code, 200)
+        type(self).current = self.other
+        self.assertEqual((await self.request("GET", path + f"/stays/{second_stay}")).status_code, 404)
+        type(self).current = self.owner
+        self.assertEqual((await self.request("DELETE", f"/adventures/campgrounds/{second}")).status_code, 409)
+
+    async def test_legacy_history_does_not_reassign_deleted_stay_rating(self):
+        first = (await self.request("POST", "/adventures/campgrounds", json={"name": "Rated site"})).json()["data"]["id"]
+        second = (await self.request("POST", "/adventures/campgrounds", json={"name": "Unrated site"})).json()["data"]["id"]
+        trip = (await self.request("POST", "/adventures/trips", json={"title": "Two historical sites",
+            "campground_id": first, "arrival_date": "2024-05-01", "departure_date": "2024-05-05"})).json()["data"]
+        path = f"/adventures/trips/{trip['id']}"
+        first_stay = (await self.request("GET", path + "/stays")).json()["data"]["items"][0]["id"]
+        self.assertEqual((await self.request("PUT", path + "/rating", json={"overall": 5})).status_code, 200)
+        self.assertEqual((await self.request("PATCH", path + f"/stays/{first_stay}",
+            json={"departure_date": "2024-05-03"})).status_code, 200)
+        added = await self.request("POST", path + "/stays", json={"campground_id": second,
+            "arrival_date": "2024-05-03", "departure_date": "2024-05-05"})
+        self.assertEqual(added.status_code, 201, added.text)
+        self.assertEqual((await self.request("DELETE", path + f"/stays/{first_stay}")).status_code, 204)
+        self.assertEqual((await self.request("GET", path + "/rating")).json()["data"]["overall"], 5)
+        history = await self.request("GET", f"/adventures/campgrounds/{second}/visits")
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual(len(history.json()["data"]["visits"]["items"]), 1)
+        self.assertIsNone(history.json()["data"]["visits"]["items"][0]["rating"])
+        self.assertEqual(history.json()["data"]["overall_recorded_count"], 0)
+        self.assertIsNone(history.json()["data"]["overall_average"])
+
+        # Deleting the final stay and adding a fresh one must not revive the
+        # retained trip rating as a campground score either.
+        self.assertEqual((await self.request("DELETE", path + f"/stays/{added.json()['data']['id']}")).status_code, 204)
+        replacement = await self.request("POST", path + "/stays", json={"campground_id": second,
+            "arrival_date": "2024-05-03", "departure_date": "2024-05-05"})
+        self.assertEqual(replacement.status_code, 201, replacement.text)
+        history = (await self.request("GET", f"/adventures/campgrounds/{second}/visits")).json()["data"]
+        self.assertIsNone(history["visits"]["items"][0]["rating"])
+        self.assertEqual(history["overall_recorded_count"], 0)
+
+    async def test_dashboard_counts_completed_stays_in_stay_arrival_year(self):
+        sites = []
+        for name in ("December site", "January site", "Undated trip site"):
+            created = await self.request("POST", "/adventures/campgrounds", json={"name": name})
+            self.assertEqual(created.status_code, 201, created.text)
+            sites.append(created.json()["data"]["id"])
+        baseline_2025 = (await self.request("GET", "/adventures/dashboard?year=2025")).json()["data"]["summary"]
+        baseline_2026 = (await self.request("GET", "/adventures/dashboard?year=2026")).json()["data"]["summary"]
+        trip = await self.request("POST", "/adventures/trips", json={"title": "Year crossing",
+            "campground_id": sites[0], "arrival_date": "2025-12-30", "departure_date": "2026-01-05"})
+        self.assertEqual(trip.status_code, 201, trip.text)
+        path = f"/adventures/trips/{trip.json()['data']['id']}"
+        first_stay = (await self.request("GET", path + "/stays")).json()["data"]["items"][0]["id"]
+        self.assertEqual((await self.request("PATCH", path + f"/stays/{first_stay}",
+            json={"departure_date": "2026-01-01"})).status_code, 200)
+        self.assertEqual((await self.request("POST", path + "/stays", json={"campground_id": sites[1],
+            "arrival_date": "2026-01-01", "departure_date": "2026-01-03"})).status_code, 201)
+
+        undated = await self.request("POST", "/adventures/trips", json={"title": "Undated history",
+            "campground_id": sites[2]})
+        self.assertEqual(undated.status_code, 201, undated.text)
+        undated_path = f"/adventures/trips/{undated.json()['data']['id']}"
+        undated_stay = (await self.request("GET", undated_path + "/stays")).json()["data"]["items"][0]["id"]
+        self.assertEqual((await self.request("PATCH", undated_path + f"/stays/{undated_stay}",
+            json={"arrival_date": "2026-01-10", "departure_date": "2026-01-12"})).status_code, 200)
+        self.assertIsNone((await self.request("GET", undated_path)).json()["data"]["arrival_date"])
+
+        summary_2025 = (await self.request("GET", "/adventures/dashboard?year=2025")).json()["data"]["summary"]
+        summary_2026 = (await self.request("GET", "/adventures/dashboard?year=2026")).json()["data"]["summary"]
+        self.assertEqual(summary_2025["distinct_visited_campgrounds"] - baseline_2025["distinct_visited_campgrounds"], 1)
+        self.assertEqual(summary_2026["distinct_visited_campgrounds"] - baseline_2026["distinct_visited_campgrounds"], 2)
+        self.assertEqual(summary_2026["total_planned"], baseline_2026["total_planned"])
 
     async def test_authenticated_multipart_gallery_and_failure_intent(self):
         from PIL import Image

@@ -81,6 +81,15 @@ def present_trip(row: dict, local_today: date) -> dict:
 TRIP_SELECT = """SELECT t.*, c.name AS campground_name FROM public.adventures_trips t
  LEFT JOIN public.adventures_campgrounds c ON c.id=t.campground_id"""
 
+STAY_FIELDS = ("campground_id", "campsite_number", "confirmation_number", "reservation_status",
+               "check_in_time", "check_out_time", "electricity", "water_hookup", "sewer_hookup",
+               "site_length_feet", "access_notes", "booking_website", "reservation_notes")
+STAY_FIELDS_SET = frozenset(STAY_FIELDS)
+RESERVATION_FIELDS = STAY_FIELDS_SET - {"campground_id", "electricity"}
+STAY_ORDER = "arrival_date ASC NULLS LAST,departure_date ASC NULLS LAST,id"
+STAY_SELECT = """SELECT s.*,c.name AS campground_name FROM public.adventures_stays s
+ JOIN public.adventures_campgrounds c ON c.id=s.campground_id"""
+
 
 def _one(cur, query, args, message="Resource not found"):
     cur.execute(query, args)
@@ -155,6 +164,9 @@ def create_trip(user_id, values):
     with transaction() as cur:
         _check_campground(cur, user_id, values)
         row = _insert(cur, "adventures_trips", {"user_id": user_id, **values})
+        if values.get("campground_id"):
+            _insert(cur, "adventures_stays", {"user_id": user_id, "trip_id": row["id"],
+                    **{k: row[k] for k in (*STAY_FIELDS, "arrival_date", "departure_date")}})
     return get_trip(user_id, row["id"])
 
 
@@ -168,10 +180,30 @@ def update_trip(user_id, trip_id, values):
     today()
     with transaction() as cur:
         current = assert_trip(cur, user_id, trip_id, lock=True)
+        if STAY_FIELDS_SET.intersection(values):
+            cur.execute("SELECT id,arrival_date,departure_date FROM public.adventures_stays WHERE trip_id=%s ORDER BY " + STAY_ORDER, (trip_id,))
+            stays = cur.fetchall()
+            if len(stays) > 1:
+                raise Conflict("This trip has multiple stays; edit each stay separately")
+            if stays and (current["campground_id"] is None or
+                          (stays[0]["arrival_date"], stays[0]["departure_date"]) !=
+                          (current["arrival_date"], current["departure_date"])):
+                raise Conflict("This stay has independent details; edit the stay separately")
         dates_valid(values.get("arrival_date", current["arrival_date"]),
                     values.get("departure_date", current["departure_date"]))
         _check_campground(cur, user_id, values)
-        _update(cur, "adventures_trips", values, "user_id=%s AND id=%s", (user_id, trip_id))
+        row = _update(cur, "adventures_trips", values, "user_id=%s AND id=%s", (user_id, trip_id))
+        if STAY_FIELDS_SET.intersection(values):
+            if row["campground_id"] is None:
+                if stays:
+                    _delete(cur, "adventures_stays", "trip_id=%s AND id=%s", (trip_id, stays[0]["id"]))
+            else:
+                stay_values = {k: row[k] for k in (*STAY_FIELDS, "arrival_date", "departure_date")}
+                if stays:
+                    _check_stay_dates(cur, trip_id, stay_values, stays[0]["id"])
+                    _update(cur, "adventures_stays", stay_values, "trip_id=%s AND id=%s", (trip_id, stays[0]["id"]))
+                else:
+                    _insert(cur, "adventures_stays", {"user_id": user_id, "trip_id": trip_id, **stay_values})
     return get_trip(user_id, trip_id)
 
 
@@ -239,12 +271,124 @@ def delete_campground(user_id, campground_id):
         cur.execute("SELECT 1 FROM public.adventures_trips WHERE user_id=%s AND campground_id=%s LIMIT 1", (user_id, campground_id))
         if cur.fetchone():
             raise Conflict("Campground is referenced by trips")
+        cur.execute("SELECT 1 FROM public.adventures_stays WHERE user_id=%s AND campground_id=%s LIMIT 1", (user_id, campground_id))
+        if cur.fetchone():
+            raise Conflict("Campground is referenced by stays")
         _delete(cur, "adventures_campgrounds", "user_id=%s AND id=%s", (user_id, campground_id))
 
 
 def list_campgrounds(user_id, limit, offset):
     with transaction() as cur:
         return _page(cur, "FROM public.adventures_campgrounds", "user_id=%s", [user_id], "name,id", limit, offset)
+
+
+def _stay(cur, trip_id, stay_id):
+    return _one(cur, STAY_SELECT + " WHERE s.trip_id=%s AND s.id=%s",
+                (trip_id, stay_id), "Stay not found")
+
+
+def _check_stay_dates(cur, trip_id, values, excluding=None):
+    dates_valid(values.get("arrival_date"), values.get("departure_date"))
+    arrival, departure = values.get("arrival_date"), values.get("departure_date")
+    if arrival is None or arrival == departure:
+        return
+    cur.execute("""SELECT 1 FROM public.adventures_stays WHERE trip_id=%s AND id IS DISTINCT FROM %s
+        AND arrival_date IS NOT NULL AND arrival_date<departure_date
+        AND daterange(arrival_date,departure_date,'[)') && daterange(%s::date,%s::date,'[)') LIMIT 1""",
+        (trip_id, excluding, arrival, departure))
+    if cur.fetchone():
+        raise Conflict("Campground stays have conflicting overnight dates")
+
+
+def _project_legacy_stay(cur, user_id, trip_id):
+    cur.execute("SELECT * FROM public.adventures_trips WHERE user_id=%s AND id=%s", (user_id, trip_id))
+    current = cur.fetchone()
+    if current["campground_id"] is None and (
+            current["electricity"] != "unknown" or
+            any(current[key] is not None for key in RESERVATION_FIELDS)):
+        # Reservation-only legacy records cannot be attached to an existing campground.
+        return
+    cur.execute("SELECT * FROM public.adventures_stays WHERE trip_id=%s ORDER BY " + STAY_ORDER + " LIMIT 1", (trip_id,))
+    stay = cur.fetchone()
+    values = {key: (stay[key] if stay else ("unknown" if key == "electricity" else None)) for key in STAY_FIELDS}
+    _update(cur, "adventures_trips", values, "user_id=%s AND id=%s", (user_id, trip_id))
+
+
+def list_stays(user_id, trip_id, limit=100, offset=0):
+    with transaction() as cur:
+        assert_trip(cur, user_id, trip_id)
+        return _page(cur, "FROM public.adventures_stays s JOIN public.adventures_campgrounds c ON c.id=s.campground_id",
+                     "s.trip_id=%s", [trip_id], "s." + STAY_ORDER.replace(",", ",s."), limit, offset,
+                     "s.*,c.name AS campground_name")
+
+
+def get_stay(user_id, trip_id, stay_id):
+    with transaction() as cur:
+        assert_trip(cur, user_id, trip_id)
+        return _stay(cur, trip_id, stay_id)
+
+
+def create_stay(user_id, trip_id, values):
+    with transaction() as cur:
+        assert_trip(cur, user_id, trip_id, lock=True)
+        assert_campground(cur, user_id, values["campground_id"], "KEY SHARE")
+        _check_stay_dates(cur, trip_id, values)
+        row = _insert(cur, "adventures_stays", {"user_id": user_id, "trip_id": trip_id, **values})
+        _project_legacy_stay(cur, user_id, trip_id)
+        return _stay(cur, trip_id, row["id"])
+
+
+def update_stay(user_id, trip_id, stay_id, values):
+    with transaction() as cur:
+        assert_trip(cur, user_id, trip_id, lock=True)
+        current = _stay(cur, trip_id, stay_id)
+        if "campground_id" in values:
+            if values["campground_id"] is None:
+                raise ValueError("campground_id cannot be null")
+            assert_campground(cur, user_id, values["campground_id"], "KEY SHARE")
+        dates = {key: values.get(key, current[key]) for key in ("arrival_date", "departure_date")}
+        _check_stay_dates(cur, trip_id, dates, stay_id)
+        _update(cur, "adventures_stays", values, "trip_id=%s AND id=%s", (trip_id, stay_id))
+        _project_legacy_stay(cur, user_id, trip_id)
+        return _stay(cur, trip_id, stay_id)
+
+
+def delete_stay(user_id, trip_id, stay_id):
+    with transaction() as cur:
+        assert_trip(cur, user_id, trip_id, lock=True)
+        _delete(cur, "adventures_stays", "trip_id=%s AND id=%s", (trip_id, stay_id))
+        _project_legacy_stay(cur, user_id, trip_id)
+
+
+def get_stay_rating(user_id, trip_id, stay_id):
+    with transaction() as cur:
+        assert_trip(cur, user_id, trip_id)
+        _stay(cur, trip_id, stay_id)
+        cur.execute("SELECT * FROM public.adventures_stay_ratings WHERE stay_id=%s", (stay_id,))
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+
+def upsert_stay_rating(user_id, trip_id, stay_id, values):
+    with transaction() as cur:
+        assert_trip(cur, user_id, trip_id, lock=True)
+        _stay(cur, trip_id, stay_id)
+        columns = list(values)
+        if columns:
+            cur.execute("INSERT INTO public.adventures_stay_ratings(stay_id," + ",".join(columns) +
+                        ") VALUES (%s," + ",".join(["%s"] * len(columns)) + ") ON CONFLICT (stay_id) DO UPDATE SET " +
+                        ",".join(c + "=EXCLUDED." + c for c in columns) + ",updated_at=now()", (stay_id, *values.values()))
+        else:
+            cur.execute("INSERT INTO public.adventures_stay_ratings(stay_id) VALUES (%s) ON CONFLICT DO NOTHING", (stay_id,))
+        row = _one(cur, "SELECT * FROM public.adventures_stay_ratings WHERE stay_id=%s", (stay_id,))
+        cur.execute("SELECT count(*) AS count FROM public.adventures_stays WHERE trip_id=%s", (trip_id,))
+        if cur.fetchone()["count"] == 1:
+            fields = ("overall", "campsite_quality", "facilities", "activities", "family_friendliness", "would_return", "review")
+            cur.execute("INSERT INTO public.adventures_ratings(trip_id," + ",".join(fields) +
+                        ") VALUES (" + ",".join(["%s"] * (len(fields) + 1)) + ") ON CONFLICT (trip_id) DO UPDATE SET " +
+                        ",".join(field + "=EXCLUDED." + field for field in fields) + ",updated_at=now()",
+                        (trip_id, *(row[field] for field in fields)))
+        return row
 
 
 def campground_visits(user_id, campground_id, limit, offset):
@@ -256,12 +400,50 @@ def campground_visits(user_id, campground_id, limit, offset):
                      [user_id, campground_id, local_today], "t.arrival_date DESC,t.id", limit, offset, "t.*,c.name AS campground_name")
         visits = []
         for trip in page["items"]:
-            cur.execute("SELECT * FROM public.adventures_ratings WHERE trip_id=%s", (trip["id"],))
+            cur.execute("""SELECT r.* FROM public.adventures_stays s
+                JOIN public.adventures_stay_ratings r ON r.stay_id=s.id
+                WHERE s.trip_id=%s AND s.campground_id=%s
+                AND (SELECT count(*) FROM public.adventures_stays WHERE trip_id=s.trip_id)=1""",
+                (trip["id"], campground_id))
             rating = cur.fetchone()
-            visits.append({"trip": present_trip(trip, local_today), "rating": dict(rating) if rating else None})
-        cur.execute("SELECT avg(r.overall) AS average,count(r.overall) AS count FROM public.adventures_trips t JOIN public.adventures_ratings r ON r.trip_id=t.id WHERE t.user_id=%s AND t.campground_id=%s AND t.intent<>'Cancelled' AND t.departure_date<%s", (user_id, campground_id, local_today))
+            # The legacy wire model identifies ratings by trip, while attribution
+            # comes exclusively from the surviving campground stay.
+            if rating:
+                rating = {**dict(rating), "trip_id": trip["id"]}
+            visits.append({"trip": present_trip(trip, local_today), "rating": rating})
+        cur.execute("""SELECT avg(r.overall) AS average,count(r.overall) AS count FROM public.adventures_trips t
+            JOIN public.adventures_stays s ON s.trip_id=t.id AND s.campground_id=t.campground_id
+            JOIN public.adventures_stay_ratings r ON r.stay_id=s.id
+            WHERE t.user_id=%s AND t.campground_id=%s AND t.intent<>'Cancelled' AND t.departure_date<%s
+            AND (SELECT count(*) FROM public.adventures_stays s WHERE s.trip_id=t.id)=1""",
+            (user_id, campground_id, local_today))
         aggregate = cur.fetchone()
     return {"visits": {**page, "items": visits}, "overall_average": aggregate["average"], "overall_recorded_count": aggregate["count"]}
+
+
+def campground_stay_visits(user_id, campground_id, limit, offset):
+    local_today = today()
+    with transaction() as cur:
+        assert_campground(cur, user_id, campground_id)
+        page = _page(cur, "FROM public.adventures_stays s JOIN public.adventures_trips t ON t.id=s.trip_id",
+                     "s.user_id=%s AND s.campground_id=%s AND t.intent<>'Cancelled' AND s.departure_date<%s",
+                     [user_id, campground_id, local_today], "s.arrival_date DESC,s.id", limit, offset, "s.id,s.trip_id")
+        visits = []
+        for item in page["items"]:
+            stay = _stay(cur, item["trip_id"], item["id"])
+            trip = assert_trip(cur, user_id, stay["trip_id"])
+            cur.execute("SELECT * FROM public.adventures_stay_ratings WHERE stay_id=%s", (stay["id"],))
+            rating = cur.fetchone()
+            visits.append({"trip": present_trip(trip, local_today), "stay": stay,
+                           "rating": dict(rating) if rating else None})
+        cur.execute("""SELECT avg(r.overall) AS average,count(r.overall) AS count
+            FROM public.adventures_stays s JOIN public.adventures_trips t ON t.id=s.trip_id
+            JOIN public.adventures_stay_ratings r ON r.stay_id=s.id
+            WHERE s.user_id=%s AND s.campground_id=%s AND t.intent<>'Cancelled' AND s.departure_date<%s""",
+            (user_id, campground_id, local_today))
+        aggregate = cur.fetchone()
+    return {"visits": {**page, "items": visits}, "overall_average": aggregate["average"],
+            "overall_recorded_count": aggregate["count"]}
 
 
 def calendar(user_id, start, end):
@@ -290,9 +472,13 @@ def dashboard(user_id, year, upcoming_limit):
             count(*) FILTER (WHERE departure_date<%s) AS completed,
             coalesce(sum(departure_date-arrival_date) FILTER (WHERE departure_date>=%s),0) AS planned_nights,
             coalesce(sum(departure_date-arrival_date) FILTER (WHERE departure_date<%s),0) AS completed_nights,
-            count(DISTINCT campground_id) FILTER (WHERE departure_date<%s) AS distinct_visited_campgrounds
+            (SELECT count(DISTINCT s.campground_id) FROM public.adventures_stays s
+             JOIN public.adventures_trips st ON st.id=s.trip_id
+             WHERE s.user_id=%s AND st.intent<>'Cancelled' AND s.departure_date<%s
+             AND s.arrival_date>=%s AND s.arrival_date<%s) AS distinct_visited_campgrounds
             FROM public.adventures_trips WHERE user_id=%s AND intent<>'Cancelled' AND arrival_date>=%s AND arrival_date<%s""",
-            (local_today,local_today,local_today,local_today,local_today,local_today,local_today,user_id,date(year,1,1),date(year+1,1,1)))
+            (local_today,local_today,local_today,local_today,local_today,local_today,
+             user_id,local_today,date(year,1,1),date(year+1,1,1),user_id,date(year,1,1),date(year+1,1,1)))
         summary = {"year": year, **dict(cur.fetchone())}
     return {"next_trip": upcoming[0] if upcoming else None, "active": active, "upcoming": upcoming, "summary": summary}
 
@@ -406,13 +592,27 @@ def get_singleton(user_id, trip_id, table):
 
 def upsert_singleton(user_id, trip_id, table, values):
     with transaction() as cur:
-        assert_trip(cur, user_id, trip_id)
+        assert_trip(cur, user_id, trip_id, lock=table == "adventures_ratings")
         columns = list(values)
         if not columns:
             cur.execute("INSERT INTO public." + table + "(trip_id) VALUES (%s) ON CONFLICT DO NOTHING", (trip_id,))
         else:
             cur.execute("INSERT INTO public." + table + "(trip_id," + ",".join(columns) + ") VALUES (%s," + ",".join(["%s"]*len(columns)) + ") ON CONFLICT (trip_id) DO UPDATE SET " + ",".join(c + "=EXCLUDED." + c for c in columns) + ",updated_at=now()", (trip_id, *values.values()))
-        return _one(cur, "SELECT * FROM public." + table + " WHERE trip_id=%s", (trip_id,))
+        row = _one(cur, "SELECT * FROM public." + table + " WHERE trip_id=%s", (trip_id,))
+        if table == "adventures_ratings":
+            cur.execute("SELECT id FROM public.adventures_stays WHERE trip_id=%s", (trip_id,))
+            stays = cur.fetchall()
+            if len(stays) == 1:
+                cur.execute("""INSERT INTO public.adventures_stay_ratings
+                    (stay_id,overall,campsite_quality,facilities,activities,family_friendliness,would_return,review)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (stay_id) DO UPDATE SET
+                    overall=EXCLUDED.overall,campsite_quality=EXCLUDED.campsite_quality,
+                    facilities=EXCLUDED.facilities,activities=EXCLUDED.activities,
+                    family_friendliness=EXCLUDED.family_friendliness,would_return=EXCLUDED.would_return,
+                    review=EXCLUDED.review,updated_at=now()""",
+                    (stays[0]["id"], *(row[k] for k in ("overall", "campsite_quality", "facilities",
+                      "activities", "family_friendliness", "would_return", "review"))))
+        return row
 
 
 def _memory_photos(cur, trip_id, memory_id, photo_ids):

@@ -1,5 +1,49 @@
 # Adventures V1 backend API and Android handoff
 
+## Multiple campground stays transition
+
+Migration `0041_adventures_stays` adds owner-scoped `adventures_stays` and
+`adventures_stay_ratings`. It copies each trip with a campground to one stay,
+including undated trips, reservation fields, and any existing rating. Trip
+dates and all legacy columns remain. Trips without a campground remain
+unchanged, including reservation-only records that cannot be assigned to a
+campground automatically. Operators must run and verify the migration in QA;
+this document does not indicate a production deployment.
+
+Authenticated routes under `/adventures/trips/{trip_id}/stays` provide paged
+GET and POST, with GET, PATCH, and DELETE at `/{stay_id}`. GET and PUT at
+`/{stay_id}/rating` read or upsert a separate stay rating. POST requires an
+existing campground owned by the caller. Dates are exact local `YYYY-MM-DD`
+values; both dates are present or both null. A stay may have no dates. Dated
+stays sort by arrival, departure, and ID, with undated stays last. Overnight
+intervals use `[arrival_date, departure_date)`: departure and next arrival
+may coincide, and gaps are valid. An overnight overlap returns 409. Trip
+dates, countdowns, and the existing calendar entries remain trip-level.
+
+`GET /adventures/campgrounds/{campground_id}/stay-visits` returns completed
+stays with `trip`, `stay`, and nullable stay `rating`, plus average overall
+rating and score count. It can return multiple visits from the same trip. The
+older `/visits` route remains one entry per trip for the deployed Android
+client; its displayed rating and average come from the matching stay only
+when the trip has exactly one stay. A retained trip rating cannot become the
+rating of a different campground after a stay is deleted. The older trip
+rating endpoint remains available. Rating
+changes through it mirror to a stay only when there is exactly one stay;
+stay rating changes mirror to the trip rating only while there is one stay.
+
+The deployed Android trip editor sends every legacy campground and reservation
+field, including nulls, on save. On a trip with multiple stays, such a PATCH
+returns 409 and leaves the trip unchanged; trip-only PATCH and `/notes` remain
+available. A single stay with independent dates or legacy-only reservation
+data is also protected from a full legacy edit. The legacy response projects
+the earliest stay into campground and reservation fields for display, while
+the original trip dates stay independent. Android UI support for editing
+multiple stays is deferred.
+
+Downgrading `0041` drops all stay and stay-rating rows. After new stays are
+entered, export or otherwise preserve them before an operator rollback;
+legacy trip columns cannot represent multiple stays.
+
 This is the maintained backend contract for the later Android card. Android must inspect the **deployed** `/openapi.json` and deployed backend commit before implementing Retrofit models; this document describes the current source candidate and is not proof of deployment. Source: `backend/routers/adventures.py`, `backend/models/adventures_models.py`, `backend/services/adventures_service.py`, `backend/services/adventures_media.py`, and `backend/database/migrations/0023_adventures_foundation.{up,down}.sql`. FastAPI generates OpenAPI at `/openapi.json`; there is no checked-in generated snapshot. Backend tests: `tests/test_adventures.py`, opt-in migration-backed `tests/test_adventures_integration.py`, and the existing `tests/` suite.
 
 ## Authentication and conventions
@@ -50,7 +94,7 @@ Trip create requires `title` (1–200 characters). Optional: `description`, `des
 
 Trip dates are local **calendar dates**, never converted from UTC instants. Configure `REMIHUB_ADVENTURES_TIMEZONE` as an IANA timezone for the family's date boundary; the API fails with 503 if absent/invalid. Both dates are set together or both null; departure may equal arrival. `nights = departure − arrival` in days, `calendar_days = nights + 1`, `days_until_arrival = arrival − local today`, `trip_day = local today − arrival + 1` only while active. Null dates yield null derived values. Fri November 20 through Mon November 23, 2026 is three nights and four calendar days. Scheduled future trips have classification `upcoming`, current trips `active`, past trips `historical`, undated trips `undated`, and cancellations `cancelled`. Overlaps are allowed. Calendar queries return every dated trip intersecting the inclusive query period, including cancellations and month/year spans. A period with 1000 or more entries returns 409 and should be narrowed. `historical` list excludes cancellations; cancelled trips have their own filter. Upcoming sorts arrival ascending; historical sorts departure descending.
 
-The dashboard's `next_trip` is the earliest future noncancelled trip, or null. `active` includes all overlaps. `summary` attributes each dated noncancelled trip to its **arrival year**, including a trip ending in the next year: `total_planned` counts those trips; `upcoming` counts arrivals after today; `active` counts trips covering today; `completed` counts departures before today. `planned_nights` sums nights for future/active trips, `completed_nights` for past trips; `distinct_visited_campgrounds` counts distinct nonnull campgrounds on completed trips. Cancelled/undated trips contribute to none of these year counts. `overall_average` for campground visits uses only nonnull overall ratings, and `overall_recorded_count` gives its denominator.
+The dashboard's `next_trip` is the earliest future noncancelled trip, or null. `active` includes all overlaps. Trip-level `summary` counts attribute each dated noncancelled trip to its **arrival year**, including a trip ending in the next year: `total_planned` counts those trips; `upcoming` counts arrivals after today; `active` counts trips covering today; `completed` counts departures before today. `planned_nights` sums trip nights for future/active trips, and `completed_nights` for past trips. `distinct_visited_campgrounds` instead counts distinct campgrounds with completed, noncancelled stays whose **stay arrival** falls in the requested year; this includes dated stays on undated trips. Undated stays have no year and do not count. `overall_average` for campground visits uses only nonnull overall ratings, and `overall_recorded_count` gives its denominator.
 
 Campgrounds are separate owner-owned records with `name` required and nullable `address`, `city`, `state_province`, `postal_code`, `country`, `website`, `latitude`, `longitude`, `notes`. Similar names are never merged. Trip-specific reservation fields remain on the trip. A campground cannot be deleted while referenced.
 

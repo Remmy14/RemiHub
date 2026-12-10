@@ -135,6 +135,42 @@ class TripOut(TripInput):
     updated_at: datetime
 
 
+class StayInput(Request):
+    campground_id: UUID
+    arrival_date: date | None = None
+    departure_date: date | None = None
+    campsite_number: str | None = Field(None, max_length=120)
+    confirmation_number: str | None = Field(None, max_length=200)
+    reservation_status: str | None = Field(None, max_length=120)
+    check_in_time: time | None = None
+    check_out_time: time | None = None
+    electricity: Electricity = Electricity.UNKNOWN
+    water_hookup: bool | None = None
+    sewer_hookup: bool | None = None
+    site_length_feet: Decimal | None = Field(None, gt=0, le=10000)
+    access_notes: str | None = Field(None, max_length=4000)
+    booking_website: str | None = Field(None, max_length=2048)
+    reservation_notes: str | None = Field(None, max_length=10000)
+
+    @field_validator("arrival_date", "departure_date", mode="before")
+    @classmethod
+    def require_date_only(cls, value):
+        return TripInput.require_date_only(value)
+
+
+class StayPatch(StayInput):
+    campground_id: UUID | None = None
+
+
+class StayOut(StayInput):
+    model_config = ConfigDict(extra="ignore")
+    id: UUID
+    trip_id: UUID
+    campground_name: str
+    created_at: datetime
+    updated_at: datetime
+
+
 class NotesPatch(Request):
     notes: str | None = Field(None, max_length=20000)
 
@@ -331,5 +367,24 @@ class Visit(Request):
 
 class CampgroundVisits(Request):
     visits: Page[Visit]
+    overall_average: Decimal | None
+    overall_recorded_count: int
+
+
+class StayRatingOut(RatingInput):
+    model_config = ConfigDict(extra="ignore")
+    stay_id: UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class StayVisit(Request):
+    trip: TripOut
+    stay: StayOut
+    rating: StayRatingOut | None
+
+
+class CampgroundStayVisits(Request):
+    visits: Page[StayVisit]
     overall_average: Decimal | None
     overall_recorded_count: int
