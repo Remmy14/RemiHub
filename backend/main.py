@@ -51,6 +51,7 @@ from backend.routers import (
         vehicles,
         blue_jackets,
         adventures,
+        christmas,
     )
 from backend.tasks import (
         swimming_pool_monitor,
@@ -176,6 +177,7 @@ module_protected_routers = [
     (vehicles.router, "vehicles"),
     (blue_jackets.router, "blue_jackets"),
     (adventures.router, "adventures"),
+    (christmas.router, "christmas"),
 ]
 
 authenticated_shared_routers = [notifications.router, app_update.router, portal_preferences.router]
