@@ -14,6 +14,7 @@ test('grant options retain an existing unfamiliar grant for explicit removal', (
   const options = grantOptions(['fitness', 'future_module']);
   assert.equal(options.filter((option) => option.key === 'fitness').length, 1);
   assert.ok(options.some((option) => option.key === 'future_module'));
+  assert.ok(options.some((option) => option.key === 'christmas'));
   assert.deepEqual(options.map((option) => option.label),
     [...options.map((option) => option.label)].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })));
   assert.deepEqual(replacementGrants([]), []);

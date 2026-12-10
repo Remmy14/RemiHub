@@ -11,6 +11,7 @@ import PlexMonitorV2 from "./PlexMonitorV2";
 import FitnessScreen from "./FitnessScreen";
 import FitnessChallengesScreen from "./FitnessChallengesScreen";
 import FinanceScreen from "./FinanceScreen";
+import ChristmasScreen from "./ChristmasScreen";
 import HealthScreen from "./HealthScreen";
 import RaceScreen from "./RaceScreen";
 import RhStorageStatusScreen from "./RhStorageStatusScreen";
@@ -56,6 +57,15 @@ const modules: ModuleEntry[] = [
     icon: "/module-icons/adventures.svg",
     status: "Authenticated",
     moduleKey: "adventures",
+  },
+  {
+    id: "christmas",
+    name: "Christmas Planner",
+    description: "Plan gifts, shopping, and family budgets by Christmas year.",
+    href: "/portal/christmas",
+    icon: "/module-icons/christmas.svg",
+    status: "Authenticated",
+    moduleKey: "christmas",
   },
   {
     id: "finance",
@@ -530,6 +540,8 @@ function PrivateApp() {
   const { user } = useAuth();
   const requestedModule = path.startsWith("/portal/adventures")
     ? modules.find((module) => module.moduleKey === "adventures")
+    : path.startsWith("/portal/christmas")
+    ? modules.find((module) => module.moduleKey === "christmas")
     : path.startsWith("/portal/downloads")
     ? modules.find((module) => module.moduleKey === "plex")
     : path.startsWith("/portal/finance")
@@ -564,6 +576,10 @@ function PrivateApp() {
 
   if (path === "/portal/adventures" || path.startsWith("/portal/adventures/")) {
     return <PortalLayout><AdventuresScreen /></PortalLayout>;
+  }
+
+  if (path === "/portal/christmas" || path.startsWith("/portal/christmas/")) {
+    return <PortalLayout><ChristmasScreen /></PortalLayout>;
   }
 
   if (path === "/portal/downloads" || path.startsWith("/portal/downloads/")) {
