@@ -82,7 +82,7 @@ class AdventureCalendarTests(unittest.TestCase):
             items = service.calendar(USER.id, date(2026, 12, 1), date(2026, 12, 31))
         self.assertEqual(items[0]["arrival_date"], date(2026, 11, 30))
         self.assertIn("t.arrival_date<=%s AND t.departure_date>=%s", cur.query)
-        self.assertEqual(cur.args, (USER.id, date(2026, 12, 31), date(2026, 12, 1)))
+        self.assertEqual(cur.args, (USER.id, USER.id, date(2026, 12, 31), date(2026, 12, 1)))
         with self.assertRaises(ValueError):
             service.calendar(USER.id, date(2026, 1, 1), date(2027, 12, 31))
 
@@ -164,6 +164,131 @@ class AdventureCalendarTests(unittest.TestCase):
                 service.update_trip(USER.id, str(TRIP), {"title": "Changed", "campground_id": None})
         self.assertFalse(any(query.startswith("UPDATE ") for query in cur.queries))
 
+    def test_date_only_trip_edit_synchronizes_legacy_single_stay(self):
+        original = trip_row(campground_id=TRIP)
+        changed = {**original, "arrival_date": date(2026, 11, 21)}
+
+        class Cursor:
+            def execute(self, query, args):
+                self.query = query
+
+            def fetchall(self):
+                return [{"id": TRIP, "arrival_date": original["arrival_date"],
+                         "departure_date": original["departure_date"]}]
+
+        @contextmanager
+        def tx(): yield Cursor()
+
+        with patch.object(service, "transaction", tx), \
+             patch.object(service, "today", return_value=date(2026, 11, 16)), \
+             patch.object(service, "assert_trip", return_value=original), \
+             patch.object(service, "_update", side_effect=[changed, changed]) as update, \
+             patch.object(service, "_check_stay_dates") as check_dates, \
+             patch.object(service, "get_trip", return_value=changed):
+            service.update_trip(USER.id, str(TRIP), {"arrival_date": "2026-11-21"})
+
+        self.assertEqual(update.call_args_list[0].args[1], "adventures_trips")
+        self.assertEqual(update.call_args_list[1].args[1], "adventures_stays")
+        self.assertEqual(update.call_args_list[1].args[2]["arrival_date"], changed["arrival_date"])
+        self.assertEqual(update.call_args_list[1].args[2]["departure_date"], changed["departure_date"])
+        check_dates.assert_called_once()
+
+    def test_date_only_trip_edit_preserves_independently_changed_stay_campground(self):
+        original = trip_row(campground_id=TRIP)
+        changed = {**original, "arrival_date": date(2026, 11, 21)}
+        other_campground = UUID("33333333-3333-4333-8333-333333333333")
+
+        class Cursor:
+            def execute(self, query, args): pass
+            def fetchall(self):
+                return [{"id": TRIP, "campground_id": other_campground,
+                         "arrival_date": original["arrival_date"],
+                         "departure_date": original["departure_date"]}]
+
+        @contextmanager
+        def tx(): yield Cursor()
+
+        with patch.object(service, "transaction", tx), \
+             patch.object(service, "today", return_value=date(2026, 11, 16)), \
+             patch.object(service, "assert_trip", return_value=original), \
+             patch.object(service, "_update", side_effect=[changed, changed]) as update, \
+             patch.object(service, "_check_stay_dates"), \
+             patch.object(service, "get_trip", return_value=changed):
+            service.update_trip(USER.id, str(TRIP), {"arrival_date": "2026-11-21"})
+
+        self.assertEqual(update.call_args_list[1].args[1], "adventures_stays")
+        self.assertEqual(update.call_args_list[1].args[2], {
+            "arrival_date": changed["arrival_date"],
+            "departure_date": changed["departure_date"],
+        })
+
+    def test_date_only_trip_edit_recreates_missing_legacy_stay_with_campground(self):
+        original = trip_row(campground_id=TRIP, confirmation_number="ABC123")
+        changed = {**original, "arrival_date": date(2026, 11, 21)}
+
+        class Cursor:
+            def execute(self, query, args): pass
+            def fetchall(self): return []
+
+        @contextmanager
+        def tx(): yield Cursor()
+
+        with patch.object(service, "transaction", tx), \
+             patch.object(service, "today", return_value=date(2026, 11, 16)), \
+             patch.object(service, "assert_trip", return_value=original), \
+             patch.object(service, "_update", return_value=changed) as update, \
+             patch.object(service, "_insert") as insert, \
+             patch.object(service, "get_trip", return_value=changed):
+            service.update_trip(USER.id, str(TRIP), {"arrival_date": "2026-11-21"})
+
+        update.assert_called_once()
+        self.assertEqual(insert.call_args.args[1], "adventures_stays")
+        stay = insert.call_args.args[2]
+        self.assertEqual(stay["campground_id"], TRIP)
+        self.assertEqual(stay["confirmation_number"], "ABC123")
+        self.assertEqual(stay["arrival_date"], changed["arrival_date"])
+        self.assertEqual(stay["departure_date"], changed["departure_date"])
+
+    def test_date_only_trip_edit_rejects_independent_or_multiple_stays(self):
+        original = trip_row(campground_id=TRIP)
+
+        class Cursor:
+            def __init__(self, stays): self.stays = stays
+            def execute(self, query, args): pass
+            def fetchall(self): return self.stays
+
+        for stays in (
+            [{"id": TRIP, "arrival_date": original["arrival_date"],
+              "departure_date": original["departure_date"]},
+             {"id": UUID("33333333-3333-4333-8333-333333333333")}],
+            [{"id": TRIP, "arrival_date": date(2026, 11, 22),
+              "departure_date": original["departure_date"]}],
+        ):
+            @contextmanager
+            def tx(): yield Cursor(stays)
+
+            with self.subTest(stays=stays), patch.object(service, "transaction", tx), \
+                 patch.object(service, "today", return_value=date(2026, 11, 16)), \
+                 patch.object(service, "assert_trip", return_value=original), \
+                 patch.object(service, "_update") as update:
+                with self.assertRaises(service.Conflict):
+                    service.update_trip(USER.id, str(TRIP), {"arrival_date": "2026-11-21"})
+                update.assert_not_called()
+
+    def test_unchanged_date_in_full_patch_does_not_touch_independent_stay(self):
+        original = trip_row(campground_id=TRIP)
+
+        @contextmanager
+        def tx(): yield object()
+
+        with patch.object(service, "transaction", tx), \
+             patch.object(service, "today", return_value=date(2026, 11, 16)), \
+             patch.object(service, "assert_trip", return_value=original), \
+             patch.object(service, "_update", return_value=original) as update, \
+             patch.object(service, "get_trip", return_value=original):
+            service.update_trip(USER.id, str(TRIP), {"title": "Android title", "arrival_date": "2026-11-20"})
+        update.assert_called_once()
+
     def test_legacy_history_does_not_use_stale_trip_rating(self):
         class Cursor:
             def __init__(self): self.query = ""; self.queries = []
@@ -180,7 +305,7 @@ class AdventureCalendarTests(unittest.TestCase):
         page = {"items": [trip_row(campground_id=TRIP, campground_name="Remaining")],
                 "total": 1, "limit": 50, "offset": 0}
         with patch.object(service, "transaction", tx), patch.object(service, "today", return_value=date(2026, 11, 30)), \
-             patch.object(service, "assert_campground", return_value={}), patch.object(service, "_page", return_value=page):
+             patch.object(service, "get_campground_access", return_value={}), patch.object(service, "_page", return_value=page):
             history = service.campground_visits(USER.id, str(TRIP), 50, 0)
         self.assertIsNone(history["visits"]["items"][0]["rating"])
         self.assertEqual(history["overall_recorded_count"], 0)
@@ -496,7 +621,7 @@ class AdventureContractTests(unittest.TestCase):
         self.assertNotIn("413", schema["paths"]["/adventures/trips"]["post"]["responses"])
 
     def test_response_model_filters_internal_columns(self):
-        response = models.Envelope[models.TripOut](data=service.present_trip(trip_row(), date(2026, 11, 16)))
+        response = models.Envelope[models.TripOut](data=service.present_trip({**trip_row(), "owner_user_id": USER.id, "attendee_user_ids": [USER.id]}, date(2026, 11, 16)))
         self.assertNotIn("user_id", response.model_dump()["data"])
 
     def test_auth_denies_anonymous_and_owner_passed_from_principal(self):
@@ -562,6 +687,61 @@ class AdventureRequestValidationTests(unittest.IsolatedAsyncioTestCase):
             result = await self.client.post(f"/adventures/trips/{TRIP}/photos",
                 content=chunks(), headers={"content-type": "multipart/form-data; boundary=test", "content-length": "1"})
         self.assertEqual(result.status_code, 413, result.text)
+
+class AdventureAttendeeAuthorizationTests(unittest.TestCase):
+    def test_legacy_android_patch_omits_attendees_and_keeps_associations(self):
+        self.assertNotIn("attendee_user_ids", models.TripPatch(title="Edited on Android").model_dump(exclude_unset=True))
+        @contextmanager
+        def tx(): yield object()
+        current = trip_row()
+        with patch.object(service, "transaction", tx), patch.object(service, "today", return_value=date(2026, 11, 16)), \
+             patch.object(service, "assert_trip", return_value=current), patch.object(service, "_update", return_value=current), \
+             patch.object(service, "_attendees") as attendance, patch.object(service, "get_trip", return_value=current):
+            service.update_trip(USER.id, str(TRIP), {"title": "Edited on Android"})
+        attendance.assert_called_once_with(unittest.mock.ANY, str(TRIP), USER.id, None)
+
+    def test_attendee_cannot_mutate_trip_even_with_read_access(self):
+        @contextmanager
+        def tx(): yield object()
+        with patch.object(service, "transaction", tx), patch.object(service, "today", return_value=date(2026, 11, 16)), \
+             patch.object(service, "assert_trip", side_effect=service.NotFound("Trip not found")), \
+             patch.object(service, "_update") as update:
+            with self.assertRaises(service.NotFound):
+                service.update_trip("attendee", str(TRIP), {"title": "Denied"})
+        update.assert_not_called()
+
+    def test_photo_read_and_write_use_separate_trip_checks(self):
+        class Cursor:
+            def execute(self, query, args): pass
+            def fetchone(self): return {"id": TRIP, "trip_id": TRIP, "cover_photo_id": None}
+        cur = Cursor()
+        with patch.object(media.db, "assert_trip_read") as readable, patch.object(media.db, "assert_trip") as owner:
+            media._photo(cur, USER.id, str(TRIP), str(TRIP), readable=True)
+            readable.assert_called_once()
+            owner.assert_not_called()
+            media._photo(cur, USER.id, str(TRIP), str(TRIP), lock=True)
+            owner.assert_called_once()
+
+    def test_attendee_removal_and_active_grant_validation(self):
+        class Cursor:
+            def __init__(self): self.queries = []; self.eligible = []
+            def execute(self, query, args): self.queries.append((query, args))
+            def fetchall(self): return self.eligible
+        cur = Cursor()
+        attendee = "33333333-3333-4333-8333-333333333333"
+        with self.assertRaises(service.Conflict):
+            service._attendees(cur, TRIP, USER.id, [attendee])
+        self.assertFalse(any("DELETE FROM public.adventures_trip_attendees" in query for query, _ in cur.queries))
+        cur.eligible = [{"id": UUID(attendee)}]
+        service._attendees(cur, TRIP, USER.id, [USER.id, attendee])
+        self.assertTrue(any("INSERT INTO public.adventures_trip_attendees" in query for query, _ in cur.queries))
+        cur.queries.clear()
+        service._attendees(cur, TRIP, USER.id, [])
+        self.assertTrue(any("DELETE FROM public.adventures_trip_attendees" in query for query, _ in cur.queries))
+
+    def test_authorized_list_predicate_does_not_multiply_trips(self):
+        self.assertIn("EXISTS", service.READABLE_TRIP)
+        self.assertNotIn("JOIN public.adventures_trip_attendees", service.TRIP_FROM)
 
 
 if __name__ == "__main__":

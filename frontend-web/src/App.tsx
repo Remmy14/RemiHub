@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import AgentScreen from "./AgentScreen";
+import AdventuresScreen from "./AdventuresScreen";
 import { AuthProvider, useAuth } from "./auth/AuthProvider";
 import { refreshAuthenticatedUser } from "./auth/firebaseAuth";
 import { loadQuickAccess, saveQuickAccess } from "./api/quickAccessApi";
@@ -46,6 +47,15 @@ const modules: ModuleEntry[] = [
     icon: "/module-icons/race-draft.svg",
     status: "Public",
     publicModule: true,
+  },
+  {
+    id: "adventures",
+    name: "Adventures",
+    description: "Plan family getaways and relive the journeys you shared.",
+    href: "/portal/adventures",
+    icon: "/module-icons/adventures.svg",
+    status: "Authenticated",
+    moduleKey: "adventures",
   },
   {
     id: "finance",
@@ -518,7 +528,9 @@ function PortalHome() {
 function PrivateApp() {
   const path = window.location.pathname;
   const { user } = useAuth();
-  const requestedModule = path.startsWith("/portal/downloads")
+  const requestedModule = path.startsWith("/portal/adventures")
+    ? modules.find((module) => module.moduleKey === "adventures")
+    : path.startsWith("/portal/downloads")
     ? modules.find((module) => module.moduleKey === "plex")
     : path.startsWith("/portal/finance")
       ? modules.find((module) => module.moduleKey === "finance")
@@ -548,6 +560,10 @@ function PrivateApp() {
         </main>
       </PortalLayout>
     );
+  }
+
+  if (path === "/portal/adventures" || path.startsWith("/portal/adventures/")) {
+    return <PortalLayout><AdventuresScreen /></PortalLayout>;
   }
 
   if (path === "/portal/downloads" || path.startsWith("/portal/downloads/")) {

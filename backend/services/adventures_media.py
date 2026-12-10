@@ -131,13 +131,13 @@ def _present(row):
     return row
 
 
-def _photo(cur, user_id, trip_id, photo_id, lock=False):
-    db.assert_trip(cur, user_id, trip_id)
+def _photo(cur, user_id, trip_id, photo_id, lock=False, readable=False):
+    (db.assert_trip_read if readable else db.assert_trip)(cur, user_id, trip_id)
     suffix = " FOR UPDATE OF p" if lock else ""
     return db._one(cur, """SELECT p.*,t.cover_photo_id FROM public.adventures_photos p
         JOIN public.adventures_trips t ON t.id=p.trip_id
-        WHERE t.user_id=%s AND p.trip_id=%s AND p.id=%s""" + suffix,
-                   (user_id, trip_id, photo_id), "Photo not found")
+        WHERE p.trip_id=%s AND p.id=%s""" + suffix,
+                   (trip_id, photo_id), "Photo not found")
 
 
 async def upload(user_id, trip_id, file: UploadFile, caption: str | None = None):
@@ -204,14 +204,14 @@ async def upload(user_id, trip_id, file: UploadFile, caption: str | None = None)
 
 def get(user_id, trip_id, photo_id):
     with db.transaction() as cur:
-        return _present(_photo(cur, user_id, trip_id, photo_id))
+        return _present(_photo(cur, user_id, trip_id, photo_id, readable=True))
 
 
 def list_photos(user_id, trip_id, limit, offset):
     with db.transaction() as cur:
-        db.assert_trip(cur, user_id, trip_id)
+        db.assert_trip_read(cur, user_id, trip_id)
         page = db._page(cur, "FROM public.adventures_photos p JOIN public.adventures_trips t ON t.id=p.trip_id",
-            "t.user_id=%s AND p.trip_id=%s", [user_id, trip_id], "p.display_order,p.uploaded_at,p.id", limit, offset,
+            "p.trip_id=%s", [trip_id], "p.display_order,p.uploaded_at,p.id", limit, offset,
             "p.*,t.cover_photo_id")
         page["items"] = [_present(row) for row in page["items"]]
         return page
@@ -289,7 +289,7 @@ async def cleanup_loop():
 
 def file_for(user_id, trip_id, photo_id, variant):
     with db.transaction() as cur:
-        row = _photo(cur, user_id, trip_id, photo_id)
+        row = _photo(cur, user_id, trip_id, photo_id, readable=True)
     root = storage_root()
     original, thumb = _paths(root, row["storage_key"], row["content_type"])
     path = original if variant == "original" else thumb

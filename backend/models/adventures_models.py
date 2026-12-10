@@ -86,6 +86,7 @@ class CampgroundOut(CampgroundInput):
 
 class TripInput(Request):
     title: str = Field(min_length=1, max_length=200)
+    attendee_user_ids: list[UUID] | None = None
     description: str | None = Field(None, max_length=20000)
     destination: str | None = Field(None, max_length=500)
     campground_id: UUID | None = None
@@ -120,6 +121,8 @@ class TripPatch(TripInput):
 
 
 class TripOut(TripInput):
+    owner_user_id: UUID
+    attendee_user_ids: list[UUID] = Field(default_factory=list)
     model_config = ConfigDict(extra="ignore")
     id: UUID
     title: str
@@ -133,6 +136,12 @@ class TripOut(TripInput):
     campground_name: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class AttendeeChoice(Request):
+    id: UUID
+    display_name: str | None = None
+    email: str
 
 
 class StayInput(Request):

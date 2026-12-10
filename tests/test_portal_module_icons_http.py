@@ -69,8 +69,8 @@ class PortalModuleIconsHttpTests(unittest.IsolatedAsyncioTestCase):
         cls.icon_urls = re.findall(r'icon: "(/module-icons/[^"/]+\.svg)"', app_source)
         if "src={module.icon}" not in app_source:
             raise AssertionError("landing-page cards no longer render module.icon")
-        if len(cls.icon_urls) != 10 or len(set(cls.icon_urls)) != 10:
-            raise AssertionError("expected ten distinct rendered module icon URLs")
+        if len(cls.icon_urls) != 11 or len(set(cls.icon_urls)) != 11:
+            raise AssertionError("expected eleven distinct rendered module icon URLs")
         for url in cls.icon_urls:
             shutil.copyfile(FRONTEND / "public" / url.lstrip("/"), cls.dist / url.lstrip("/"))
 

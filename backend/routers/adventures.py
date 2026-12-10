@@ -157,6 +157,11 @@ def campground_stay_visits(campground_id: UUID, limit: int = Query(50, ge=1, le=
     return _call(service.campground_stay_visits, _identity(principal), str(campground_id), limit, offset)
 
 
+@router.get("/attendee-choices", response_model=m.Envelope[list[m.AttendeeChoice]])
+def attendee_choices(principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(service.attendee_choices, _identity(principal))
+
+
 @router.get("/trips", response_model=m.Envelope[m.Page[m.TripOut]])
 def list_trips(kind: Literal["all", "upcoming", "active", "historical", "cancelled", "undated"] = "all",
                year: int | None = Query(None, ge=1, le=9998), limit: int = Query(50, ge=1, le=100),
