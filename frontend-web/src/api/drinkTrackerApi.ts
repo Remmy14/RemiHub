@@ -43,6 +43,9 @@ const write = <T,>(path: string, method: string, data: unknown) =>
 const remove = async (path: string) => { await apiRequest(path, { method: "DELETE" }); };
 
 export const drinkTrackerApi = {
+  rememberedDrinks: (query: string) =>
+    request<Drink[]>(`${base}/drinks/remembered?${new URLSearchParams({ query })}`),
+  drink: (id: string) => request<Drink>(drinkPath(id)),
   drinks: (start: string, end: string, timezone: string, offset = 0) =>
     request<Page<Drink>>(`${base}/drinks${period(start, end, timezone)}&limit=200&offset=${offset}`),
   reactions: (start: string, end: string, timezone: string, offset = 0) =>

@@ -89,6 +89,26 @@ def list_drinks(start_date, end_date, timezone, limit, offset):
                      " ORDER BY d.consumed_at DESC,d.id DESC", (start, end), limit, offset)
 
 
+def remembered_drinks(query, limit):
+    # Each entry remains an independent snapshot. Only return the newest entry
+    # for each set of reusable details, regardless of the history date filter.
+    pattern = "%" + query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    with transaction() as cur:
+        cur.execute(DRINK_SELECT + """ WHERE d.id IN (
+            SELECT id FROM (
+                SELECT id, row_number() OVER (
+                    PARTITION BY lower(name), lower(coalesce(brand,'')),
+                        lower(coalesce(drink_type,'')), abv, ingredients
+                    ORDER BY consumed_at DESC, id DESC) AS rank
+                FROM public.drink_tracker_drinks
+                WHERE name ILIKE %s ESCAPE '\\' OR brand ILIKE %s ESCAPE '\\'
+                    OR drink_type ILIKE %s ESCAPE '\\'
+            ) candidates WHERE rank = 1
+        ) ORDER BY d.consumed_at DESC, d.id DESC LIMIT %s""",
+                    (pattern, pattern, pattern, limit))
+        return [dict(row) for row in cur.fetchall()]
+
+
 def list_reactions(start_date, end_date, timezone, limit, offset):
     start, end = bounds(start_date, end_date, timezone)
     with transaction() as cur:

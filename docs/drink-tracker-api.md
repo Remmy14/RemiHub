@@ -10,6 +10,11 @@ audit fields, not owner filters. Successful JSON responses use
 
 - `GET /drinks?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD&timezone=America/New_York&limit=50&offset=0`
 - `POST /drinks`, `GET/PATCH/DELETE /drinks/{id}`
+- `GET /drinks/remembered?query=...&limit=20` searches names, brands, and
+  types across all logged dates. It returns up to 50 newest distinct sets of
+  reusable drink details (default 20), with the normal drink response fields.
+  Selecting one for a new entry must copy only name, brand, type, ABV, and
+  ingredients; saving creates a separate historical record.
 - `GET /drinks/{id}/reactions?limit=50&offset=0` lists all linked reactions,
   including ones with onset outside the drink history date range.
 - `PUT /drinks/{id}/no-reaction` with `{"no_reaction":true|false}`

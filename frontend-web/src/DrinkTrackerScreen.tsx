@@ -99,6 +99,8 @@ function LinkedReactions({ drink, refresh, onEdit, onDelete }: {
 
 function DrinkForm({ current, onDone }: { current?: Drink; onDone: () => void }) {
   const [name, setName] = useState(current?.name ?? "");
+  const [suggestions, setSuggestions] = useState<Drink[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
   const [when, setWhen] = useState(localInput(current?.consumed_at ?? new Date()));
   const [type, setType] = useState(current?.drink_type ?? "");
   const [brand, setBrand] = useState(current?.brand ?? "");
@@ -110,6 +112,20 @@ function DrinkForm({ current, onDone }: { current?: Drink; onDone: () => void })
   const [detailed, setDetailed] = useState(Boolean(current));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (current || !showSuggestions) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      api.rememberedDrinks(name).then((items) => { if (active) setSuggestions(items); })
+        .catch((reason) => { if (active) setError(errorText(reason)); });
+    }, 200);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [current, name, showSuggestions]);
+  function choose(drink: Drink) {
+    setName(drink.name); setType(drink.drink_type ?? ""); setBrand(drink.brand ?? "");
+    setAbv(drink.abv ?? ""); setIngredients(csv(drink.ingredients));
+    setDetailed(true); setShowSuggestions(false);
+  }
   async function save(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
@@ -123,7 +139,9 @@ function DrinkForm({ current, onDone }: { current?: Drink; onDone: () => void })
   return <form onSubmit={save} className={`${card} space-y-3`}>
     <h2 className="text-lg font-bold text-slate-900">{current ? "Edit drink" : "Log a drink"}</h2>
     <div className="grid gap-3 sm:grid-cols-2">
-      <label className="text-sm font-semibold">Drink name<input className={field} value={name} onChange={(event) => setName(event.target.value)} required maxLength={200} placeholder="Beer, wine, cocktail…" /></label>
+      <div className="relative" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setShowSuggestions(false); }}><label className="text-sm font-semibold">Drink name<input className={field} value={name} onChange={(event) => { setName(event.target.value); setShowSuggestions(true); }} onFocus={() => setShowSuggestions(true)} onKeyDown={(event) => { if (event.key === "Escape") setShowSuggestions(false); }} role={current ? undefined : "combobox"} aria-autocomplete={current ? undefined : "list"} aria-expanded={current ? undefined : showSuggestions} aria-controls={current ? undefined : "remembered-drinks"} required maxLength={200} placeholder="Beer, wine, cocktail…" /></label>
+        {!current && showSuggestions && suggestions.length > 0 && <div id="remembered-drinks" role="listbox" className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-slate-300 bg-white shadow-lg">{suggestions.map((drink) => <button key={drink.id} type="button" role="option" aria-selected={false} className="block w-full px-3 py-2 text-left text-sm hover:bg-emerald-50" onMouseDown={(event) => event.preventDefault()} onClick={() => choose(drink)}>{drink.name}{drink.brand ? ` · ${drink.brand}` : ""}{drink.drink_type ? ` · ${drink.drink_type}` : ""}{drink.abv !== null ? ` · ${drink.abv}%` : ""}</button>)}</div>}
+      </div>
       <label className="text-sm font-semibold">Consumed at<input className={field} type="datetime-local" value={when} onChange={(event) => setWhen(event.target.value)} required /></label>
     </div>
     <button className="text-sm font-semibold text-emerald-800 underline" type="button" onClick={() => setDetailed(!detailed)} aria-expanded={detailed}>{detailed ? "Hide details" : "Add details"}</button>
@@ -141,9 +159,9 @@ function DrinkForm({ current, onDone }: { current?: Drink; onDone: () => void })
   </form>;
 }
 
-function ReactionForm({ current, drinks, onDone }: { current?: Reaction; drinks: Drink[]; onDone: () => void }) {
+function ReactionForm({ current, day, drinks, onDone }: { current?: Reaction; day: string; drinks: Drink[]; onDone: () => void }) {
   const [severity, setSeverity] = useState(current?.severity ?? 0);
-  const [onset, setOnset] = useState(current?.onset_at ? localInput(current.onset_at) : localInput(new Date()));
+  const [onset, setOnset] = useState(current ? (current.onset_at ? localInput(current.onset_at) : "") : `${day}T${localInput(new Date()).slice(11)}`);
   const [symptoms, setSymptoms] = useState(csv(current?.symptoms ?? []));
   const [areas, setAreas] = useState(csv(current?.body_areas ?? []));
   const [duration, setDuration] = useState(current?.duration_minutes?.toString() ?? "");
@@ -151,10 +169,32 @@ function ReactionForm({ current, drinks, onDone }: { current?: Reaction; drinks:
   const [treatments, setTreatments] = useState(csv(current?.treatments ?? []));
   const [notes, setNotes] = useState(current?.notes ?? "");
   const [linked, setLinked] = useState<string[]>(current?.drink_ids ?? []);
+  const [otherDate, setOtherDate] = useState("");
+  const [otherDrinks, setOtherDrinks] = useState<Drink[]>([]);
+  const [linkedDetails, setLinkedDetails] = useState<Drink[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [detailed, setDetailed] = useState(Boolean(current));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (!otherDate) { setOtherDrinks([]); return; }
+    let active = true;
+    allPages((offset) => api.drinks(otherDate, otherDate, timezone, offset))
+      .then((items) => { if (active) setOtherDrinks(items); })
+      .catch((reason) => { if (active) setError(errorText(reason)); });
+    return () => { active = false; };
+  }, [otherDate]);
+  useEffect(() => {
+    const missing = linked.filter((id) => ![...drinks, ...otherDrinks, ...linkedDetails].some((drink) => drink.id === id));
+    if (!missing.length) return;
+    let active = true;
+    Promise.all(missing.map((id) => api.drink(id)))
+      .then((items) => { if (active) setLinkedDetails((previous) => [...previous, ...items]); })
+      .catch((reason) => { if (active) setError(errorText(reason)); });
+    return () => { active = false; };
+  }, [linked, drinks, otherDrinks, linkedDetails]);
+  const choices = [...drinks, ...otherDrinks, ...linkedDetails.filter((drink) => linked.includes(drink.id))]
+    .filter((drink, index, items) => items.findIndex((item) => item.id === drink.id) === index);
   async function save(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
@@ -177,10 +217,10 @@ function ReactionForm({ current, drinks, onDone }: { current?: Reaction; drinks:
       <label className="text-sm font-semibold">Onset<input className={field} type="datetime-local" value={onset} onChange={(event) => setOnset(event.target.value)} /></label>
       <label className="text-sm font-semibold sm:col-span-2">Symptoms, separated by commas<input className={field} value={symptoms} onChange={(event) => setSymptoms(event.target.value)} placeholder="Headache, flushing…" /></label>
     </div>
-    <fieldset className="space-y-2"><legend className="text-sm font-semibold">Related drinks (optional)</legend><div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2">
-      {drinks.map((drink) => <label key={drink.id} className="flex gap-2 text-sm"><input type="checkbox" checked={linked.includes(drink.id)} onChange={(event) => setLinked(event.target.checked ? [...linked, drink.id] : linked.filter((id) => id !== drink.id))} />{drink.name} · {stamp(drink.consumed_at)}</label>)}
-      {!drinks.length && <p className="text-sm text-slate-600">No drinks in this date range. You can leave this reaction unlinked.</p>}
-    </div></fieldset>
+    <fieldset className="space-y-2"><legend className="text-sm font-semibold">Related drinks (optional)</legend><p className="text-xs text-slate-600">Leave all unchecked to log without a specific drink.</p><div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2">
+      {choices.map((drink) => <label key={drink.id} className="flex gap-2 text-sm"><input type="checkbox" checked={linked.includes(drink.id)} onChange={(event) => setLinked(event.target.checked ? [...linked, drink.id] : linked.filter((id) => id !== drink.id))} />{drink.name} · {stamp(drink.consumed_at)}</label>)}
+      {!choices.length && <p className="text-sm text-slate-600">No drinks on this day. You can still log this reaction.</p>}
+    </div><label className="block text-sm font-semibold">Find drinks from another date<input className={field} type="date" value={otherDate} onChange={(event) => setOtherDate(event.target.value)} /></label></fieldset>
     <button className="text-sm font-semibold text-emerald-800 underline" type="button" onClick={() => setDetailed(!detailed)} aria-expanded={detailed}>{detailed ? "Hide details" : "Add details"}</button>
     {detailed && <div className="grid gap-3 sm:grid-cols-2">
       <label className="text-sm font-semibold">Affected body areas, separated by commas<input className={field} value={areas} onChange={(event) => setAreas(event.target.value)} /></label>
@@ -205,6 +245,11 @@ export default function DrinkTrackerScreen() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [editingDrink, setEditingDrink] = useState<Drink | null>(null);
   const [editingReaction, setEditingReaction] = useState<Reaction | null>(null);
+  const [editingDay, setEditingDay] = useState<string | null>(null);
+  const [selectedDay, setSelectedDay] = useState(dateKey(now));
+  useEffect(() => {
+    if (start <= end && (selectedDay < start || selectedDay > end)) setSelectedDay(end);
+  }, [start, end, selectedDay]);
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -226,11 +271,12 @@ export default function DrinkTrackerScreen() {
   const groups = useMemo(() => {
     const days = new Map<string, { drinks: Drink[]; reactions: Reaction[] }>();
     const day = (key: string) => { if (!days.has(key)) days.set(key, { drinks: [], reactions: [] }); return days.get(key)!; };
+    if (selectedDay >= start && selectedDay <= end) day(selectedDay);
     drinks.forEach((drink) => day(dateKey(new Date(drink.consumed_at))).drinks.push(drink));
     reactions.forEach((reaction) => day(dateKey(new Date(reaction.onset_at ?? reaction.created_at))).reactions.push(reaction));
     return [...days.entries()].sort(([a], [b]) => b.localeCompare(a));
-  }, [drinks, reactions]);
-  function done() { setEditingDrink(null); setEditingReaction(null); setRefresh((value) => value + 1); }
+  }, [drinks, reactions, selectedDay, start, end]);
+  function done() { setEditingDrink(null); setEditingReaction(null); setEditingDay(null); setRefresh((value) => value + 1); }
   async function removeDrink(drink: Drink) {
     if (!window.confirm(`Delete ${drink.name}? Linked reactions will remain in history.`)) return;
     try { await api.deleteDrink(drink.id); done(); } catch (reason) { setError(errorText(reason)); }
@@ -245,19 +291,21 @@ export default function DrinkTrackerScreen() {
   }
   return <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6">
     <header><p className="text-xs font-bold uppercase tracking-wide text-emerald-700">Shared history</p><h1 className="text-3xl font-black text-slate-950">Drink Tracker</h1><p className="mt-1 text-sm text-slate-600">Log drinks and any reactions you notice later. An unrecorded reaction is never assumed to mean none occurred.</p></header>
-    <div className="grid gap-4 lg:grid-cols-2"><DrinkForm key={`drink-${editingDrink?.id ?? `new-${refresh}`}`} current={editingDrink ?? undefined} onDone={done} /><ReactionForm key={`reaction-${editingReaction?.id ?? `new-${refresh}`}`} current={editingReaction ?? undefined} drinks={drinks} onDone={done} /></div>
-    <section className={card} aria-label="Historical filters"><div className="grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">From<input type="date" className={field} value={start} onChange={(event) => setStart(event.target.value)} /></label><label className="text-sm font-semibold">Through<input type="date" className={field} value={end} onChange={(event) => setEnd(event.target.value)} /></label></div><p className="mt-2 text-xs text-slate-600">Dates use {timezone}. Reactions appear on their onset date, or their recorded date if onset is unknown.</p></section>
-    {summary && <section aria-label="Insights" className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-      {([["Drinks", summary.drink_count], ["Drinking days", summary.drinking_days], ["Reactions recorded", summary.reaction_count], ["Drinks with reactions", summary.drinks_with_reaction], ["Explicit no reaction", summary.explicit_no_reaction_count], ["Not recorded", summary.not_recorded_count]] as [string, number][]).map(([label, value]) => <div key={label} className={card}><strong className="block text-2xl text-slate-950">{value}</strong><span className="text-xs text-slate-600">{label}</span></div>)}
-      {summary.average_recorded_severity !== null && <p className="col-span-full text-sm text-slate-600">Average severity of recorded reactions: {summary.average_recorded_severity.toFixed(1)}/10.</p>}
-    </section>}
+    <details key={`drink-panel-${editingDrink?.id ?? refresh}`} className={card} open={Boolean(editingDrink)}><summary className="cursor-pointer text-lg font-bold text-slate-900">{editingDrink ? "Edit drink" : "Log a drink"}</summary><div className="mt-3"><DrinkForm key={`drink-${editingDrink?.id ?? `new-${refresh}`}`} current={editingDrink ?? undefined} onDone={done} /></div></details>
+    <section className={card} aria-label="Historical filters"><div className="grid gap-3 sm:grid-cols-3"><label className="text-sm font-semibold">From<input type="date" className={field} value={start} onChange={(event) => setStart(event.target.value)} /></label><label className="text-sm font-semibold">Through<input type="date" className={field} value={end} onChange={(event) => setEnd(event.target.value)} /></label><label className="text-sm font-semibold">Day to log or view<input type="date" className={field} min={start} max={end} value={selectedDay} onChange={(event) => setSelectedDay(event.target.value)} /></label></div><p className="mt-2 text-xs text-slate-600">Dates use {timezone}. Reactions appear on their onset date, or their recorded date if onset is unknown.</p></section>
     {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     <section className="space-y-3" aria-label="History"><h2 className="text-xl font-bold text-slate-950">History</h2>{busy && <p className="text-sm text-slate-600">Loading history…</p>}
       {!busy && !groups.length && <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">No records in this period.</p>}
-      {groups.map(([date, entries]) => <details key={date} className={card}><summary className="cursor-pointer text-base font-bold text-slate-950">{new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { dateStyle: "full" })}<span className="ml-2 text-sm font-normal text-slate-600">{entries.drinks.length} drinks · {entries.reactions.length} reactions</span></summary>
-        <div className="mt-4 space-y-4">{entries.drinks.map((drink) => <article key={drink.id} className="rounded-lg border border-slate-200 p-3"><div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="font-bold text-slate-900">{drink.name}</h3><p className="text-sm text-slate-600">{stamp(drink.consumed_at)} · {drink.quantity} {drink.quantity_unit}{drink.drink_type ? ` · ${drink.drink_type}` : ""}{drink.brand ? ` · ${drink.brand}` : ""}{drink.abv !== null ? ` · ${drink.abv}% ABV` : ""}</p><p className="mt-1 text-sm font-semibold text-emerald-900">{drink.reaction_state === "reaction" ? `${drink.reaction_count} recorded reaction${drink.reaction_count === 1 ? "" : "s"}` : drink.reaction_state === "no_reaction" ? "No reaction explicitly recorded" : "Reaction not recorded"}</p>{drink.ingredients.length > 0 && <p className="text-sm">Ingredients: {csv(drink.ingredients)}</p>}{drink.notes && <p className="whitespace-pre-wrap text-sm">{drink.notes}</p>}</div><div className="flex gap-2"><button type="button" className={secondary} onClick={() => { setEditingDrink(drink); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Edit</button><button type="button" className={secondary} onClick={() => removeDrink(drink)}>Delete</button></div></div>{drink.reaction_state !== "reaction" && <button type="button" className="mt-2 text-sm text-emerald-800 underline" onClick={() => assess(drink)}>{drink.reaction_state === "no_reaction" ? "Clear no-reaction assessment" : "Record no reaction"}</button>}{drink.reaction_count > 0 && <LinkedReactions key={`${drink.id}-${refresh}`} drink={drink} refresh={refresh} onEdit={(reaction) => { setEditingReaction(reaction); window.scrollTo({ top: 0, behavior: "smooth" }); }} onDelete={removeReaction} />}</article>)}
-          {entries.reactions.map((reaction) => <article key={reaction.id} className="rounded-lg border border-amber-200 bg-amber-50/40 p-3"><div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="font-bold text-slate-900">Reaction · severity {reaction.severity}/10</h3><p className="text-sm text-slate-600">{stamp(reaction.onset_at ?? reaction.created_at)}{reaction.duration_minutes !== null ? ` · ${reaction.duration_minutes} minutes` : ""}</p><p className="text-sm">{reaction.symptoms.length ? csv(reaction.symptoms) : "Symptoms not specified"}</p>{reaction.body_areas.length > 0 && <p className="text-sm">Affected areas: {csv(reaction.body_areas)}</p>}{reaction.timing_relative_minutes !== null && <p className="text-sm">Relative to consumption: {reaction.timing_relative_minutes} minutes</p>}{reaction.treatments.length > 0 && <p className="text-sm">Remedies: {csv(reaction.treatments)}</p>}{reaction.notes && <p className="whitespace-pre-wrap text-sm">{reaction.notes}</p>}<p className="text-xs text-slate-600">{reaction.drink_ids.length ? `Linked drinks: ${reaction.drink_ids.map((id) => drinks.find((drink) => drink.id === id)?.name ?? "Outside selected range").join(", ")}` : "No drink linked"}</p></div><div className="flex gap-2"><button type="button" className={secondary} onClick={() => { setEditingReaction(reaction); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Edit</button><button type="button" className={secondary} onClick={() => removeReaction(reaction)}>Delete</button></div></div><ReactionPhotos reactionId={reaction.id} refresh={refresh} /></article>)}
+      {groups.map(([date, entries]) => <details key={date} className={card}><summary className="cursor-pointer text-base font-bold text-slate-950">{new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { dateStyle: "full" })}<span className="ml-2 text-sm font-normal text-slate-600">{entries.drinks.length} drinks · {entries.reactions.length} reactions{entries.reactions.length ? ` · Max severity ${Math.max(...entries.reactions.map((reaction) => reaction.severity))}/10` : ""}</span></summary>
+        <details className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/40 p-3"><summary className="cursor-pointer font-semibold text-emerald-900">Log a reaction</summary><div className="mt-3"><ReactionForm key={`reaction-new-${date}-${refresh}`} day={date} drinks={entries.drinks} onDone={done} /></div></details>
+        {editingDay === date && editingReaction && <div className="mt-3"><ReactionForm key={`reaction-edit-${editingReaction.id}`} current={editingReaction} day={date} drinks={entries.drinks} onDone={done} /></div>}
+        <div className="mt-4 space-y-4">{entries.drinks.map((drink) => <article key={drink.id} className="rounded-lg border border-slate-200 p-3"><div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="font-bold text-slate-900">{drink.name}</h3><p className="text-sm text-slate-600">{stamp(drink.consumed_at)} · {drink.quantity} {drink.quantity_unit}{drink.drink_type ? ` · ${drink.drink_type}` : ""}{drink.brand ? ` · ${drink.brand}` : ""}{drink.abv !== null ? ` · ${drink.abv}% ABV` : ""}</p><p className="mt-1 text-sm font-semibold text-emerald-900">{drink.reaction_state === "reaction" ? `${drink.reaction_count} recorded reaction${drink.reaction_count === 1 ? "" : "s"}` : drink.reaction_state === "no_reaction" ? "No reaction explicitly recorded" : "Reaction not recorded"}</p>{drink.ingredients.length > 0 && <p className="text-sm">Ingredients: {csv(drink.ingredients)}</p>}{drink.notes && <p className="whitespace-pre-wrap text-sm">{drink.notes}</p>}</div><div className="flex gap-2"><button type="button" className={secondary} onClick={() => { setEditingDrink(drink); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Edit</button><button type="button" className={secondary} onClick={() => removeDrink(drink)}>Delete</button></div></div>{drink.reaction_state !== "reaction" && <button type="button" className="mt-2 text-sm text-emerald-800 underline" onClick={() => assess(drink)}>{drink.reaction_state === "no_reaction" ? "Clear no-reaction assessment" : "Record no reaction"}</button>}{drink.reaction_count > 0 && <LinkedReactions key={`${drink.id}-${refresh}`} drink={drink} refresh={refresh} onEdit={(reaction) => { setEditingReaction(reaction); setEditingDay(date); }} onDelete={removeReaction} />}</article>)}
+          {entries.reactions.map((reaction) => <article key={reaction.id} className="rounded-lg border border-amber-200 bg-amber-50/40 p-3"><div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="font-bold text-slate-900">Reaction · severity {reaction.severity}/10</h3><p className="text-sm text-slate-600">{stamp(reaction.onset_at ?? reaction.created_at)}{reaction.duration_minutes !== null ? ` · ${reaction.duration_minutes} minutes` : ""}</p><p className="text-sm">{reaction.symptoms.length ? csv(reaction.symptoms) : "Symptoms not specified"}</p>{reaction.body_areas.length > 0 && <p className="text-sm">Affected areas: {csv(reaction.body_areas)}</p>}{reaction.timing_relative_minutes !== null && <p className="text-sm">Relative to consumption: {reaction.timing_relative_minutes} minutes</p>}{reaction.treatments.length > 0 && <p className="text-sm">Remedies: {csv(reaction.treatments)}</p>}{reaction.notes && <p className="whitespace-pre-wrap text-sm">{reaction.notes}</p>}<p className="text-xs text-slate-600">{reaction.drink_ids.length ? `Linked drinks: ${reaction.drink_ids.map((id) => drinks.find((drink) => drink.id === id)?.name ?? "Outside selected range").join(", ")}` : "No drink linked"}</p></div><div className="flex gap-2"><button type="button" className={secondary} onClick={() => { setEditingReaction(reaction); setEditingDay(date); }}>Edit</button><button type="button" className={secondary} onClick={() => removeReaction(reaction)}>Delete</button></div></div><ReactionPhotos reactionId={reaction.id} refresh={refresh} /></article>)}
         </div></details>)}
     </section>
+    {summary && <details className={card}><summary className="cursor-pointer text-lg font-bold text-slate-950">Summary statistics</summary><section aria-label="Insights" className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+      {([["Drinks", summary.drink_count], ["Drinking days", summary.drinking_days], ["Reactions recorded", summary.reaction_count], ["Drinks with reactions", summary.drinks_with_reaction], ["Explicit no reaction", summary.explicit_no_reaction_count], ["Not recorded", summary.not_recorded_count]] as [string, number][]).map(([label, value]) => <div key={label} className={card}><strong className="block text-2xl text-slate-950">{value}</strong><span className="text-xs text-slate-600">{label}</span></div>)}
+      {summary.average_recorded_severity !== null && <p className="col-span-full text-sm text-slate-600">Average severity of recorded reactions: {summary.average_recorded_severity.toFixed(1)}/10.</p>}
+    </section></details>}
   </main>;
 }

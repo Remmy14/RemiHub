@@ -78,6 +78,11 @@ def create_drink(body: m.DrinkCreate, principal: AuthenticatedPrincipal = Depend
     return _call(service.create_drink, principal.id, body.model_dump(mode="json"))
 
 
+@router.get("/drinks/remembered", response_model=m.Envelope[list[m.DrinkOut]])
+def remembered_drinks(query: str = Query("", max_length=200), limit: int = Query(20, ge=1, le=50)):
+    return _call(service.remembered_drinks, query, limit)
+
+
 @router.get("/drinks/{drink_id}", response_model=m.Envelope[m.DrinkOut])
 def get_drink(drink_id: UUID):
     return _call(service.get_drink, str(drink_id))
