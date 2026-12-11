@@ -15,7 +15,7 @@ from starlette.staticfiles import StaticFiles
 
 # Local Imports
 from backend.services.race import race_service
-from backend.services import adventures_media, fitness_challenges_media, landing_page_settings_service
+from backend.services import adventures_media, drink_tracker_media, fitness_challenges_media, landing_page_settings_service
 from backend.config import resolve_environment_file_path
 from backend.core.auth import (
     AuthMode,
@@ -52,6 +52,7 @@ from backend.routers import (
         blue_jackets,
         adventures,
         christmas,
+        drink_tracker,
     )
 from backend.tasks import (
         swimming_pool_monitor,
@@ -95,9 +96,11 @@ async def lifespan(app: FastAPI):
 
     # Start background tasks
     adventures_cleanup_task = None
+    drink_tracker_cleanup_task = None
     challenges_cleanup_task = None
     if not TEST_MODE:
         adventures_cleanup_task = asyncio.create_task(adventures_media.cleanup_loop())
+        drink_tracker_cleanup_task = asyncio.create_task(drink_tracker_media.cleanup_loop())
         challenges_cleanup_task = asyncio.create_task(fitness_challenges_media.cleanup_loop())
         # 1 - Kick off our Race Day family pool monitor
         asyncio.create_task(race_service.update_leaderboard_loop())
@@ -126,6 +129,12 @@ async def lifespan(app: FastAPI):
         adventures_cleanup_task.cancel()
         try:
             await adventures_cleanup_task
+        except asyncio.CancelledError:
+            pass
+    if drink_tracker_cleanup_task is not None:
+        drink_tracker_cleanup_task.cancel()
+        try:
+            await drink_tracker_cleanup_task
         except asyncio.CancelledError:
             pass
     if challenges_cleanup_task is not None:
@@ -177,6 +186,7 @@ module_protected_routers = [
     (vehicles.router, "vehicles"),
     (blue_jackets.router, "blue_jackets"),
     (adventures.router, "adventures"),
+    (drink_tracker.router, "drink_tracker"),
     (christmas.router, "christmas"),
 ]
 

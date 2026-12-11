@@ -12,6 +12,7 @@ import FitnessScreen from "./FitnessScreen";
 import FitnessChallengesScreen from "./FitnessChallengesScreen";
 import FinanceScreen from "./FinanceScreen";
 import ChristmasScreen from "./ChristmasScreen";
+import DrinkTrackerScreen from "./DrinkTrackerScreen";
 import HealthScreen from "./HealthScreen";
 import RaceScreen from "./RaceScreen";
 import RhStorageStatusScreen from "./RhStorageStatusScreen";
@@ -57,6 +58,15 @@ const modules: ModuleEntry[] = [
     icon: "/module-icons/adventures.svg",
     status: "Authenticated",
     moduleKey: "adventures",
+  },
+  {
+    id: "drink_tracker",
+    name: "Drink Tracker",
+    description: "Record shared drink history and reactions over time.",
+    href: "/portal/drink-tracker",
+    icon: "/module-icons/drink-tracker.svg",
+    status: "Authenticated",
+    moduleKey: "drink_tracker",
   },
   {
     id: "christmas",
@@ -540,6 +550,8 @@ function PrivateApp() {
   const { user } = useAuth();
   const requestedModule = path.startsWith("/portal/adventures")
     ? modules.find((module) => module.moduleKey === "adventures")
+    : path.startsWith("/portal/drink-tracker")
+    ? modules.find((module) => module.moduleKey === "drink_tracker")
     : path.startsWith("/portal/christmas")
     ? modules.find((module) => module.moduleKey === "christmas")
     : path.startsWith("/portal/downloads")
@@ -576,6 +588,10 @@ function PrivateApp() {
 
   if (path === "/portal/adventures" || path.startsWith("/portal/adventures/")) {
     return <PortalLayout><AdventuresScreen /></PortalLayout>;
+  }
+
+  if (path === "/portal/drink-tracker" || path.startsWith("/portal/drink-tracker/")) {
+    return <PortalLayout><DrinkTrackerScreen /></PortalLayout>;
   }
 
   if (path === "/portal/christmas" || path.startsWith("/portal/christmas/")) {
