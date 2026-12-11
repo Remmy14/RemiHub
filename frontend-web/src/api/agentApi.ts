@@ -306,6 +306,112 @@ export type CodexStageConfiguration = {
 
 type UsageResponse<T> = { success: boolean; data: T };
 
+export type StatisticsPeriod = "7d" | "30d" | "90d" | "all";
+export type StatisticsCoverage = "complete" | "partial" | "unavailable";
+export type StatisticsMetric = {
+  value: number | null;
+  sample_count: number;
+  denominator?: number | null;
+  coverage: StatisticsCoverage;
+};
+export type StatisticsTokenTotal = {
+  input_tokens: number | null;
+  cached_input_tokens: number | null;
+  fresh_input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+  execution_count: number;
+  available_execution_count: number;
+  unavailable_execution_count: number;
+  missing_usage_run_count: number;
+  coverage: StatisticsCoverage;
+  cache_hit_rate: StatisticsMetric;
+  total_token_sample_count: number;
+  metric_coverage: Record<string, { sample_count: number; denominator: number; status: StatisticsCoverage }>;
+};
+export type StatisticsActivityDay = {
+  date: string;
+  completed_cards: number;
+  cards_created: number;
+  total_tokens: number | null;
+  token_data_status: StatisticsCoverage;
+};
+export type StatisticsTokenBucket = {
+  day?: string;
+  week_start?: string;
+  total_tokens: number | null;
+  available_records?: number;
+  unavailable_records?: number;
+  sample_count?: number;
+};
+export type StatisticsData = {
+  period: StatisticsPeriod;
+  period_start: string;
+  period_end: string;
+  timezone: string;
+  week_starts_on: string;
+  metric_definitions: Record<string, string>;
+  summary: {
+    cards_created: number;
+    cards_completed: number;
+    successful_deployments: number;
+    average_cards_completed_per_week: number;
+    completion_cohort_average_total_tokens: StatisticsMetric;
+    period_token_consumption: StatisticsTokenTotal;
+  };
+  breakdowns: {
+    cards_created_by_scope: { repository_scope: string; count: number }[];
+    cards_completed_by_scope: { repository_scope: string; count: number }[];
+    tokens_by_lifecycle_phase: { stage?: string; phase?: string; total_tokens: number | null }[];
+    tokens_by_actual_model: { actual_model: string | null; total_tokens: number | null }[];
+    tokens_by_card: { card_id: string; title?: string; total_tokens: number | null }[];
+  };
+  trends: {
+    daily_completions: { day: string; completed: number }[];
+    weekly_completions: { week_start: string; completed: number }[];
+    daily_tokens: StatisticsTokenBucket[];
+    weekly_tokens: StatisticsTokenBucket[];
+  };
+  activity: StatisticsActivityDay[];
+  efficiency: {
+    creation_to_completion_seconds: StatisticsMetric;
+    phase_durations_seconds: Record<string, StatisticsMetric>;
+    first_pass_review_approval_rate: StatisticsMetric;
+    first_pass_review_approved: number;
+    implementation_iterations: number;
+    review_iterations: number;
+    review_correction_cycles: number;
+    worker_execution_retries: number;
+    execution_failure_rate: StatisticsMetric;
+    execution_retry_rate: StatisticsMetric;
+  };
+  records: {
+    most_cards_completed_day: { date: string; value: number } | null;
+    most_cards_completed_week: { week_start: string; week_end: string; value: number } | null;
+    most_tokens_day: { date: string; value: number; coverage: StatisticsCoverage } | null;
+    most_tokens_week: { week_start: string; week_end: string; value: number; coverage: StatisticsCoverage } | null;
+    highest_tokens_single_card: { card_id: string; title: string; total_tokens: number; coverage: StatisticsCoverage } | null;
+    fastest_completed_card: { card_id: string; title: string; duration_seconds: number } | null;
+    longest_completed_card: { card_id: string; title: string; duration_seconds: number } | null;
+    current_activity_streak_days: number;
+    longest_activity_streak_days: number;
+    streak_definition: string;
+  };
+  coverage: {
+    status: StatisticsCoverage;
+    earliest_observed_activity_at: string | null;
+    earliest_completion_at: string | null;
+    earliest_token_usage_at: string | null;
+    metrics: Record<string, StatisticsCoverage>;
+    notes: string[];
+  };
+};
+
+export async function getAgentStatistics(period: StatisticsPeriod = "30d"): Promise<StatisticsData> {
+  const query = new URLSearchParams({ period });
+  return (await apiRequest<UsageResponse<StatisticsData>>(`/agent/statistics?${query}`)).data;
+}
+
 export async function getCodexQuota(): Promise<CodexQuota> {
   return (await apiRequest<UsageResponse<CodexQuota>>("/agent/usage/quota")).data;
 }

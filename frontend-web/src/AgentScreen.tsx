@@ -2,6 +2,7 @@ import { reviewRunStatus } from "./api/agentReview";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { CardUsage, CodexUsageDashboard } from "./CodexUsage";
+import AgentStatistics from "./AgentStatistics";
 import AgentBacklog from "./AgentBacklog";
 import { AgentImagePicker, AgentSavedImages } from "./AgentImages";
 import { canChangeImageContext } from "./agentImageFlow";
@@ -1217,7 +1218,7 @@ function CardDetail({
 }
 
 export default function AgentScreen() {
-  const [activeTab, setActiveTab] = useState<"cards" | "backlog" | "usage">("cards");
+  const [activeTab, setActiveTab] = useState<"cards" | "backlog" | "usage" | "statistics">("cards");
   const [scrollToPromotedCard, setScrollToPromotedCard] = useState(false);
   const [backlogDirty, setBacklogDirty] = useState(false);
   const [cards, setCards] = useState<AgentCardSummary[]>([]);
@@ -1416,7 +1417,7 @@ export default function AgentScreen() {
   };
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const tabs = ["cards", "backlog", "usage"] as const;
+    const tabs = ["cards", "backlog", "usage", "statistics"] as const;
     const current = tabs.indexOf(activeTab);
     const next = event.key === "ArrowRight" ? (current + 1) % tabs.length :
       event.key === "ArrowLeft" ? (current + tabs.length - 1) % tabs.length :
@@ -1426,7 +1427,7 @@ export default function AgentScreen() {
     if (changeTab(tabs[next])) document.getElementById(`agent-tab-${tabs[next]}`)?.focus();
   };
 
-  const changeTab = (tab: "cards" | "backlog" | "usage") => {
+  const changeTab = (tab: "cards" | "backlog" | "usage" | "statistics") => {
     if (tab !== "backlog" && activeTab === "backlog" &&
         !confirmBacklogDiscard(backlogDirty, window.confirm)) return false;
     setActiveTab(tab);
@@ -1453,11 +1454,11 @@ export default function AgentScreen() {
       </div>
 
       <div role="tablist" aria-label="Agent sections" className="mb-5 flex flex-wrap gap-2 border-b border-slate-300">
-        {(["cards", "backlog", "usage"] as const).map((tab) => <button key={tab} id={`agent-tab-${tab}`}
+        {(["cards", "backlog", "usage", "statistics"] as const).map((tab) => <button key={tab} id={`agent-tab-${tab}`}
           type="button" role="tab" aria-controls={`agent-panel-${tab}`} aria-selected={activeTab === tab}
           tabIndex={activeTab === tab ? 0 : -1} onClick={() => changeTab(tab)} onKeyDown={onTabKeyDown}
           className={`rounded-t-md px-4 py-2 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 ${activeTab === tab ? "border-b-2 border-blue-600 bg-white text-blue-800" : "text-slate-600 hover:bg-slate-200"}`}>
-          {tab === "cards" ? "Cards" : tab === "backlog" ? "Backlog" : "Codex Usage"}
+          {tab === "cards" ? "Cards" : tab === "backlog" ? "Backlog" : tab === "usage" ? "Codex Usage" : "Statistics"}
         </button>)}
       </div>
 
@@ -1472,6 +1473,10 @@ export default function AgentScreen() {
 
       <div id="agent-panel-usage" role="tabpanel" aria-labelledby="agent-tab-usage" hidden={activeTab !== "usage"} tabIndex={0}>
         <CodexUsageDashboard onSummary={receiveUsageSummary} summaryRefresh={usageSummaryRefresh} />
+      </div>
+
+      <div id="agent-panel-statistics" role="tabpanel" aria-labelledby="agent-tab-statistics" hidden={activeTab !== "statistics"} tabIndex={0}>
+        {activeTab === "statistics" && <AgentStatistics />}
       </div>
 
       <div id="agent-panel-backlog" role="tabpanel" aria-labelledby="agent-tab-backlog" hidden={activeTab !== "backlog"} tabIndex={0}>
