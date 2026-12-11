@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activityCategory, displayMetric, displayToken, monthlyCompletions, retainedActivity, visibleActivity } from "../src/agentStatisticsView.ts";
+import { activityCategory, calendarYear, displayMetric, displayToken, monthlyCompletions, newYorkDate, retainedActivity, visibleActivity } from "../src/agentStatisticsView.ts";
 
 test("monthly completions group New York calendar dates without timezone conversion", () => {
   assert.deepEqual(monthlyCompletions([
@@ -39,4 +39,22 @@ test("heatmap distinguishes creation and reported token days from inactive days"
   assert.equal(activityCategory({ ...base, total_tokens: 0, token_data_status: "complete" }), "tokens");
   assert.equal(activityCategory({ ...base, cards_created: 1, total_tokens: 10, token_data_status: "partial" }), "creation_and_tokens");
   assert.equal(activityCategory({ ...base, completed_cards: 1, cards_created: 1 }), "completed");
+});
+
+test("calendar renders every day of a leap year and separates retained zero, missing history, and future", () => {
+  const zero = { date: "2024-02-29", completed_cards: 0, cards_created: 0, total_tokens: null, token_data_status: "unavailable" };
+  const cells = calendarYear(2024, [zero], "2024-02-28T18:00:00Z", "2024-03-01");
+  assert.equal(cells.length, 366);
+  assert.deepEqual(cells[0], { date: "2024-01-01", day: null, status: "unavailable" });
+  assert.deepEqual(cells.find((cell) => cell.date === "2024-02-29"), { date: zero.date, day: zero, status: "observed" });
+  assert.deepEqual(cells.find((cell) => cell.date === "2024-02-28"), { date: "2024-02-28", day: null, status: "unavailable" });
+  assert.deepEqual(cells.at(-1), { date: "2024-12-31", day: null, status: "future" });
+});
+
+test("calendar honors New York coverage date at UTC year boundary", () => {
+  assert.equal(newYorkDate("2026-01-01T02:00:00Z"), "2025-12-31");
+  const day = { date: "2025-12-31", completed_cards: 1, cards_created: 0, total_tokens: 0, token_data_status: "complete" };
+  const cells = calendarYear(2025, [day], "2026-01-01T02:00:00Z", "2026-01-01");
+  assert.deepEqual(cells.at(-1), { date: day.date, day, status: "observed" });
+  assert.equal(cells.at(-2).status, "unavailable");
 });

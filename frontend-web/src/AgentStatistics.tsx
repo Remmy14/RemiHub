@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { getAgentStatistics } from "./api/agentApi";
 import type { StatisticsActivityDay, StatisticsCoverage, StatisticsData, StatisticsMetric, StatisticsPeriod } from "./api/agentApi";
-import { activityCategory, displayMetric, displayToken, monthlyCompletions, retainedActivity, visibleActivity } from "./agentStatisticsView";
+import { statisticsRequestForRefresh } from "./agentStatisticsRequests";
+import { activityCategory, calendarYear, displayMetric, displayToken, monthlyCompletions, newYorkDate } from "./agentStatisticsView";
 
 const number = new Intl.NumberFormat();
 const percent = (value: number) => `${Math.round(value * 100)}%`;
@@ -70,31 +71,57 @@ function BarChart({ title, rows, color = "#2563eb" }: { title: string; rows: { l
 }
 
 function ActivityHeatmap({ days, earliest }: { days: StatisticsActivityDay[]; earliest: string | null }) {
-  const years = useMemo(() => [...new Set(retainedActivity(days, earliest).map((day) => Number(day.date.slice(0, 4))))].sort((a, b) => b - a), [days, earliest]);
-  const [requestedYear, setRequestedYear] = useState<number | null>(null);
-  const year = requestedYear && years.includes(requestedYear) ? requestedYear : years[0];
-  const visible = year ? visibleActivity(days, year, earliest) : [];
-  const max = Math.max(1, ...visible.map((day) => day.completed_cards));
-  const leadingDays = visible.length ? (new Date(`${visible[0].date}T12:00:00Z`).getUTCDay() + 6) % 7 : 0;
+  const today = newYorkDate(new Date());
+  const currentYear = Number(today.slice(0, 4));
+  const earliestYear = earliest ? Math.min(Number(newYorkDate(earliest).slice(0, 4)), currentYear) : currentYear;
+  const [requestedYear, setRequestedYear] = useState(currentYear);
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const year = Math.max(earliestYear, Math.min(currentYear, requestedYear));
+  const cells = useMemo(() => calendarYear(year, days, earliest, today), [year, days, earliest, today]);
+  const max = Math.max(1, ...cells.map((cell) => cell.day?.completed_cards ?? 0));
+  const leadingDays = (new Date(Date.UTC(year, 0, 1)).getUTCDay() + 6) % 7;
+  const weekCount = Math.ceil((leadingDays + cells.length) / 7);
+  const months = Array.from({ length: 12 }, (_, month) => ({
+    label: new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(year, month, 1))),
+    column: Math.floor((leadingDays + Math.round((Date.UTC(year, month, 1) - Date.UTC(year, 0, 1)) / 86400000)) / 7) + 1,
+  }));
+  const selected = cells.find((cell) => cell.date === selectedDate);
+  const describe = (date: string, day: StatisticsActivityDay | null, status: "observed" | "unavailable" | "future") =>
+    status === "future" ? `${localDate(date)}: future date` : status === "unavailable" ? `${localDate(date)}: historical activity unavailable` :
+      `${localDate(date)}: ${day?.completed_cards ?? 0} completed, ${day?.cards_created ?? 0} created${day?.total_tokens == null ? "; token total unavailable" : `, ${number.format(day?.total_tokens ?? 0)} reported tokens`}`;
   return <Section title="Activity calendar" subtitle="Each square is a New York calendar day. Blues show completed cards; teal and violet show other retained activity.">
     <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-      <span className="text-sm text-slate-600">{visible.length} observed days</span>
-      {years.length > 1 && <label className="text-sm font-semibold text-slate-700">Year <select value={year} onChange={(event) => setRequestedYear(Number(event.target.value))} className="ml-2 rounded-md border border-slate-300 bg-white px-2 py-1">{years.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>}
+      <span className="text-sm text-slate-600">{cells.filter((cell) => cell.status === "observed").length} retained days in {year}</span>
+      <div role="group" className="flex items-center gap-2 text-sm font-semibold text-slate-700" aria-label="Calendar year navigation">
+        <button type="button" onClick={() => { setRequestedYear(year - 1); setSelectedDate(null); }} disabled={year <= earliestYear} aria-label="Previous year" className="rounded-md border border-slate-300 px-2 py-1 disabled:opacity-40">‹</button>
+        <span aria-live="polite">{year}</span>
+        <button type="button" onClick={() => { setRequestedYear(year + 1); setSelectedDate(null); }} disabled={year >= currentYear} aria-label="Next year" className="rounded-md border border-slate-300 px-2 py-1 disabled:opacity-40">›</button>
+      </div>
     </div>
-    {visible.length ? <div className="overflow-x-auto"><div className="grid w-max grid-flow-col grid-rows-7 gap-1" aria-label={`Completion calendar for ${year}`}>
-      {Array.from({ length: leadingDays }, (_, index) => <span key={`offset-${index}`} aria-hidden="true" className="h-3 w-3" />)}
-      {visible.map((day) => {
-        const category = activityCategory(day);
-        const color = category === "completed" ? day.completed_cards / max > 0.66 ? "#1d4ed8" : day.completed_cards / max > 0.33 ? "#60a5fa" : "#bfdbfe" :
-          category === "creation_and_tokens" ? "#0f766e" : category === "created" ? "#5eead4" : category === "tokens" ? "#a78bfa" : "#f1f5f9";
-        const description = `${localDate(day.date)}: ${day.completed_cards} completed, ${day.cards_created} created${day.total_tokens == null ? "; token total unavailable" : `, ${number.format(day.total_tokens)} reported tokens`}`;
-        return <div key={day.date} title={description} aria-label={description} className="h-3 w-3 rounded-sm border border-slate-200" style={{ backgroundColor: color }} />;
-      })}
-    </div></div> : <p className="text-sm text-slate-600">No retained activity dates to display.</p>}
+    <div className="overflow-x-auto pb-2"><div className="flex w-max gap-2">
+      <div aria-hidden="true" className="grid grid-rows-7 gap-1 pt-5 text-[10px] leading-3 text-slate-500">{["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => <span key={day}>{day}</span>)}</div>
+      <div>
+        <div className="mb-2 grid gap-1 text-[10px] text-slate-500" style={{ gridTemplateColumns: `repeat(${weekCount}, 0.75rem)` }} aria-hidden="true">
+          {months.map((month) => <span key={month.label} style={{ gridColumnStart: month.column }}>{month.label}</span>)}
+        </div>
+        <div className="grid w-max grid-flow-col grid-rows-7 gap-1" role="group" aria-label={`Activity calendar for ${year}`}>
+          {Array.from({ length: leadingDays }, (_, index) => <span key={`offset-${index}`} aria-hidden="true" className="h-3 w-3" />)}
+          {cells.map((cell) => {
+            const day = cell.day;
+            const category = day ? activityCategory(day) : "none";
+            const color = cell.status === "future" ? "#ffffff" : cell.status === "unavailable" ? "#e2e8f0" : category === "completed" ? (day?.completed_cards ?? 0) / max > 0.66 ? "#1d4ed8" : (day?.completed_cards ?? 0) / max > 0.33 ? "#60a5fa" : "#bfdbfe" :
+              category === "creation_and_tokens" ? "#0f766e" : category === "created" ? "#5eead4" : category === "tokens" ? "#a78bfa" : "#f1f5f9";
+            const description = describe(cell.date, day, cell.status);
+            return <button type="button" key={cell.date} title={description} aria-label={description} aria-pressed={selectedDate === cell.date} onClick={() => setSelectedDate(cell.date)} className="h-3 w-3 rounded-sm border border-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-700" style={{ backgroundColor: color }} />;
+          })}
+        </div>
+      </div>
+    </div></div>
+    {selected && <p role="status" className="mt-2 text-sm text-slate-700">{describe(selected.date, selected.day, selected.status)}</p>}
     <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600" aria-label="Activity calendar legend">
-      {([ ["#f1f5f9", "No reported activity"], ["#5eead4", "Cards created"], ["#a78bfa", "Reported token activity"], ["#0f766e", "Created and token activity"], ["#60a5fa", "Cards completed; darker means more"] ] as const).map(([color, label]) => <span key={label} className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="h-3 w-3 rounded-sm border border-slate-200" style={{ backgroundColor: color }} />{label}</span>)}
+      {([ ["#f1f5f9", "No reported activity"], ["#e2e8f0", "History unavailable"], ["#ffffff", "Future date"], ["#5eead4", "Cards created"], ["#a78bfa", "Reported token activity"], ["#0f766e", "Created and token activity"], ["#60a5fa", "Cards completed; darker means more"] ] as const).map(([color, label]) => <span key={label} className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="h-3 w-3 rounded-sm border border-slate-200" style={{ backgroundColor: color }} />{label}</span>)}
     </div>
-    <p className="mt-3 text-xs text-slate-500">Showing selected period activity; all-time history can be explored by year. Days with unavailable token counters cannot be identified as token-active from this response.</p>
+    <p className="mt-3 text-xs text-slate-500">Showing retained all-time history. Dates before the earliest retained activity are unavailable, not zero. Days with unavailable token counters cannot be identified as token-active from this response.</p>
   </Section>;
 }
 
@@ -118,7 +145,7 @@ function Record({ label, value, detail, coverage }: { label: string; value: stri
   return <div className="rounded-xl border border-slate-200 bg-slate-50 p-4"><p className="text-sm font-semibold text-slate-600">{label}</p><p className="mt-1 text-xl font-black tabular-nums text-slate-950">{value}</p>{detail && <p className="mt-1 text-xs text-slate-600">{detail}</p>}{coverage && <CoverageNote status={coverage} />}</div>;
 }
 
-function Dashboard({ data }: { data: StatisticsData }) {
+function PerformanceDashboard({ data }: { data: StatisticsData }) {
   const tokens = data.summary.period_token_consumption;
   const isShort = data.period === "7d" || data.period === "30d";
   const [completionInterval, setCompletionInterval] = useState<"auto" | "day" | "week" | "month">("auto");
@@ -129,7 +156,6 @@ function Dashboard({ data }: { data: StatisticsData }) {
     completionUnit === "day" ? data.trends.daily_completions.map((row) => ({ label: row.day, value: row.completed })) :
       data.trends.weekly_completions.map((row) => ({ label: row.week_start, value: row.completed }));
   const tokenTrend = (tokenUnit === "day" ? data.trends.daily_tokens : data.trends.weekly_tokens).map((row) => ({ label: row.day ?? row.week_start ?? "", value: row.total_tokens }));
-  const records = data.records;
   const completionCoverage = data.coverage.metrics.cards_completed ?? "unavailable";
   return <div className="space-y-5">
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -149,8 +175,6 @@ function Dashboard({ data }: { data: StatisticsData }) {
         <BarChart title={`${intervalLabel[tokenUnit]} tokens`} rows={tokenTrend} color="#0891b2" /><div className="mt-3"><CoverageNote status={tokens.coverage} samples={tokens.total_token_sample_count} denominator={tokens.execution_count} /></div>
       </Section>
     </div>
-    <ActivityHeatmap days={data.activity} earliest={data.coverage.earliest_observed_activity_at} />
-
     <Section title="Where the work went" subtitle="Card platform and reported Codex usage across this period.">
       <div className="mb-5 rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
         <span className="font-semibold">Phase and model token totals:</span> {number.format(tokens.available_execution_count)} turns with available usage; {number.format(tokens.unavailable_execution_count)} unavailable turns; {number.format(tokens.missing_usage_run_count)} runs without usage records.
@@ -185,6 +209,22 @@ function Dashboard({ data }: { data: StatisticsData }) {
       <p className="mt-3 text-xs text-slate-600">Review duration is not provided by the Statistics API. Worker retries are separate from new implementation or review runs.</p>
     </Section>
 
+  </div>;
+}
+
+function LifetimeDashboard({ data }: { data: StatisticsData }) {
+  const records = data.records;
+  const tokens = data.summary.period_token_consumption;
+  const createdCoverage = data.coverage.metrics.cards_created ?? "unavailable";
+  const completedCoverage = data.coverage.metrics.cards_completed ?? "unavailable";
+  return <div className="space-y-5">
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <MetricCard title="Total cards created" value={createdCoverage === "unavailable" ? "Unavailable" : number.format(data.summary.cards_created)} coverage={createdCoverage} />
+      <MetricCard title="Total cards completed" value={completedCoverage === "unavailable" ? "Unavailable" : number.format(data.summary.cards_completed)} coverage={completedCoverage} />
+      <MetricCard title="Total reported tokens" value={displayToken(tokens.total_tokens, tokens.coverage)} note={`${number.format(tokens.available_execution_count)} turns with usage`} coverage={tokens.coverage} />
+      <MetricCard title="Average creation to completion" value={displayMetric(data.efficiency.creation_to_completion_seconds, duration)} note="From card creation to completion" coverage={data.efficiency.creation_to_completion_seconds.coverage} />
+    </div>
+    <ActivityHeatmap days={data.activity} earliest={data.coverage.earliest_observed_activity_at} />
     <Section title="All-time records" subtitle="These records cover all retained history and do not change with the reporting period.">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Record label="Most cards in a day" value={records.most_cards_completed_day ? number.format(records.most_cards_completed_day.value) : "Unavailable"} detail={records.most_cards_completed_day ? localDate(records.most_cards_completed_day.date) : undefined} />
@@ -208,29 +248,52 @@ function Dashboard({ data }: { data: StatisticsData }) {
 
 export default function AgentStatistics() {
   const [period, setPeriod] = useState<StatisticsPeriod>("30d");
-  const [data, setData] = useState<StatisticsData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [performance, setPerformance] = useState<StatisticsData | null>(null);
+  const [lifetime, setLifetime] = useState<StatisticsData | null>(null);
+  const [performanceLoading, setPerformanceLoading] = useState(true);
+  const [lifetimeLoading, setLifetimeLoading] = useState(true);
+  const [performanceError, setPerformanceError] = useState<string | null>(null);
+  const [lifetimeError, setLifetimeError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const request = useMemo(() => statisticsRequestForRefresh(getAgentStatistics), [reload]);
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setData(null);
-    setError(null);
-    getAgentStatistics(period).then((result) => { if (active) setData(result); })
-      .catch((caught: unknown) => { if (active) setError(caught instanceof Error ? caught.message : "Statistics could not be loaded."); })
-      .finally(() => { if (active) setLoading(false); });
+    setPerformanceLoading(true);
+    setPerformance(null);
+    setPerformanceError(null);
+    request(period).then((result) => { if (active) setPerformance(result); })
+      .catch((caught: unknown) => { if (active) setPerformanceError(caught instanceof Error ? caught.message : "Performance statistics could not be loaded."); })
+      .finally(() => { if (active) setPerformanceLoading(false); });
     return () => { active = false; };
-  }, [period, reload]);
+  }, [period, request]);
+  useEffect(() => {
+    let active = true;
+    setLifetimeLoading(true);
+    setLifetime(null);
+    setLifetimeError(null);
+    request("all").then((result) => { if (active) setLifetime(result); })
+      .catch((caught: unknown) => { if (active) setLifetimeError(caught instanceof Error ? caught.message : "Lifetime statistics could not be loaded."); })
+      .finally(() => { if (active) setLifetimeLoading(false); });
+    return () => { active = false; };
+  }, [request]);
   return <section aria-label="Agent Statistics" className="mb-6 space-y-5">
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div><p className="text-xs font-bold uppercase tracking-widest text-blue-700">Agent insights</p><h2 className="mt-1 text-3xl font-black text-slate-950">Statistics</h2><p className="mt-1 text-sm text-slate-600">A clear view of completed work, Codex usage, and Agent progress.</p></div>
-      <div className="flex flex-wrap items-center gap-2"><label htmlFor="statistics-period" className="text-sm font-semibold text-slate-700">Period</label><select id="statistics-period" value={period} onChange={(event) => setPeriod(event.target.value as StatisticsPeriod)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+      <div className="flex flex-wrap items-center gap-2"><label htmlFor="statistics-period" className="text-sm font-semibold text-slate-700">Performance period</label><select id="statistics-period" value={period} onChange={(event) => setPeriod(event.target.value as StatisticsPeriod)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
         <option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="90d">Last 90 days</option><option value="all">All retained time</option>
-      </select><button type="button" onClick={() => setReload((value) => value + 1)} disabled={loading} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Refresh</button></div>
+      </select><button type="button" onClick={() => setReload((value) => value + 1)} disabled={performanceLoading || lifetimeLoading} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Refresh</button></div>
     </header>
-    {loading && <p role="status" className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Loading Statistics…</p>}
-    {error && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Statistics could not be loaded: {error}</div>}
-    {data && data.period === period && <><p className="text-xs text-slate-600">Calendar: {data.timezone}; weeks begin {data.week_starts_on}. Historical figures reflect retained records.</p><Dashboard data={data} /></>}
+    <section aria-label="Performance overview" className="space-y-5">
+      <div><h3 className="text-2xl font-black text-slate-950">Performance overview</h3><p className="mt-1 text-sm text-slate-600">Results for the selected performance period.</p></div>
+      {performanceLoading && <p role="status" className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Loading performance statistics…</p>}
+      {performanceError && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Performance statistics could not be loaded: {performanceError}</div>}
+      {performance && performance.period === period && <PerformanceDashboard data={performance} />}
+    </section>
+    <section aria-label="Lifetime statistics" className="space-y-5 border-t-2 border-slate-200 pt-6">
+      <div><h3 className="text-2xl font-black text-slate-950">Lifetime statistics</h3><p className="mt-1 text-sm text-slate-600">All retained Agent history, independent of the performance period.</p></div>
+      {lifetimeLoading && <p role="status" className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Loading lifetime statistics…</p>}
+      {lifetimeError && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Lifetime statistics could not be loaded: {lifetimeError}</div>}
+      {lifetime && <><p className="text-xs text-slate-600">Calendar: {lifetime.timezone}; weeks begin {lifetime.week_starts_on}. Historical figures reflect retained records.</p><LifetimeDashboard data={lifetime} /></>}
+    </section>
   </section>;
 }
