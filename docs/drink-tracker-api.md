@@ -1,67 +1,26 @@
-# Drink Tracker API
+# Drink Tracker V2 API and rollout
 
-The private `/drink-tracker` router requires a Firebase bearer token and the
-`drink_tracker` module grant. Administrators have implicit access. All granted
-members read and manage the same collection. Creator/editor identifiers are
-audit fields, not owner filters. Successful JSON responses use
-`{"success":true,"data":...}`; deletes return 204.
+All `/drink-tracker` routes require a Firebase bearer token and the existing `drink_tracker` module grant. Administrators have implicit access. All granted users share one catalog and journal. JSON responses use `{ "success": true, "data": ... }`; deletion returns 204. Timestamps require offsets. Date windows use inclusive local dates and a supplied IANA `timezone` (UTC by default); listings are paginated with `items`, `total`, `limit`, and `offset`.
 
-## Records
+## Contract
 
-- `GET /drinks?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD&timezone=America/New_York&limit=50&offset=0`
-- `POST /drinks`, `GET/PATCH/DELETE /drinks/{id}`
-- `GET /drinks/remembered?query=...&limit=20` searches names, brands, and
-  types across all logged dates. It returns up to 50 newest distinct sets of
-  reusable drink details (default 20), with the normal drink response fields.
-  Selecting one for a new entry must copy only name, brand, type, ABV, and
-  ingredients; saving creates a separate historical record.
-- `GET /drinks/{id}/reactions?limit=50&offset=0` lists all linked reactions,
-  including ones with onset outside the drink history date range.
-- `PUT /drinks/{id}/no-reaction` with `{"no_reaction":true|false}`
-- `GET /reactions` with the same date and pagination parameters
-- `POST /reactions`, `GET/PATCH/DELETE /reactions/{id}`
-- `GET /summary` with the same date and timezone parameters
+- `GET /drinks?query=&limit=50&offset=0`: active saved drinks ordered by name. `POST /drinks`, `GET/PATCH/DELETE /drinks/{id}` create, read, edit, and archive. A drink has `name`, optional `brand`, `drink_type`, `abv` (0–100), `ingredients[]`, `mixers[]`, and `notes`. Archive hides a definition from selection and preserves all historical records.
+- `GET /consumptions?start_date=&end_date=&timezone=&limit=&offset=`, `POST /consumptions`, and `GET/PATCH/DELETE /consumptions/{id}`. Create with `drink_id`, `consumed_at`, quantity (default 1), unit (`serving`, `ml`, `oz`), and optional notes. Each entry captures `drink_snapshot` at creation. Editing a definition never changes this snapshot. A consumption linked to a reaction must be unlinked before deletion. The reaction form uses the date-filtered, paginated listing to find any earlier record; existing links can also be fetched by ID.
+- `PUT /consumptions/{id}/no-reaction` with `{ "no_reaction": true|false }` records or clears an explicit assessment. Consumption responses distinguish `reaction`, `no_reaction`, and `not_recorded`; linking a reaction clears an assessment. No assessment is inferred from silence.
+- `GET /symptoms` and `POST /symptoms` with `{ "name": "..." }`. A symptom contains only ID and name. Names are unique without regard to case or surrounding space. `DELETE /symptoms/{id}` is allowed only when unreferenced.
+- `GET /reactions?start_date=&end_date=&timezone=&limit=&offset=`, `POST /reactions`, and `GET/PATCH/DELETE /reactions/{id}`. A reaction requires `occurred_at` and severity 0–10. Optional fields are `onset_at`, `duration_minutes`, `body_areas[]`, `treatment`, `notes`, `symptom_ids[]`, and `consumption_ids[]`. Associations may include records from previous days or be empty. `occurred_at` determines the journal day, including days without consumption.
+- `GET /summary?start_date=&end_date=&timezone=` returns consumption and reaction counts, drinking days, drinks with reactions, explicit no-reaction and unrecorded counts, average severity, and maximum severity.
 
-Dates are inclusive local calendar dates in the supplied IANA time zone. The
-default time zone is UTC. Date windows are capped at ten years. Drink history
-uses `consumed_at`. Reaction history uses `onset_at`, or `created_at` when onset
-is unknown. Responses are ordered newest first and pages contain `items`,
-`total`, `limit`, and `offset`. Clients should send timestamp values with an
-explicit time zone offset; timestamps without one are rejected.
+Reaction photo routes remain private: list, upload one multipart file per request, view original or thumbnail, and delete under `/reactions/{id}/photos`. JPEG, PNG, and WebP are accepted up to 15 MiB each. `REMIHUB_DRINK_TRACKER_MEDIA_ROOT` must refer to the existing private persistent media directory. V2 photo metadata and cleanup use separate tables and the established retry loop.
 
-Minimal drink input is `name` and `consumed_at`. Quantity defaults to one
-`serving`; other units are `ml` and `oz`. ABV is a percentage from 0 to 100.
-`ingredients` is a list of mixer or ingredient names. A reaction requires a
-severity from 0 to 10. It may include `symptoms`, `body_areas`, `treatments`,
-`onset_at`, `duration_minutes`, `timing_relative_minutes`, `notes`, and
-`drink_ids`. An empty `drink_ids` list means no causal link is asserted. When
-several drinks are linked, clients can calculate an exact offset for each from
-the stored onset and consumption timestamps; the optional manually entered
-relative time is a general observation, not a per-drink attribution.
+## Migration and operator cleanup
 
-Each drink returns `reaction_state` and `reaction_count`. State is `reaction`
-when one or more reactions are linked, `no_reaction` only following an explicit
-assessment, and `not_recorded` otherwise. Linking a reaction clears a previous
-no-reaction assessment. A reaction can be recorded days later or left unlinked.
-Deleting a drink removes its links but preserves reaction records. Deleting a
-reaction also queues its photos for durable cleanup. Summary counts are based
-on stored drinks, explicit assessments, and recorded reactions; missing data
-never counts as no reaction.
+The repository's documented automatic deployment validator forbids data-changing `up` migrations (see `docs/AUTOGRAPHS_V2.md`). Migration `0045_drink_tracker_v2` therefore only creates empty V2 tables. It does not copy or delete V1 data, alter module grants, or modify migration `0044`. Deploy the migration before the V2 backend and portal. They read only V2 tables, so V2 starts empty and exposes no V1 interfaces. Android has no current Drink Tracker feature and is not part of this deployment.
 
-## Photos
+RemiHub performs the following separately; none of these steps is an automatic card deployment action:
 
-- `GET /reactions/{id}/photos` returns metadata and authenticated image URLs.
-- `POST /reactions/{id}/photos` accepts one multipart `file` field; repeat for
-  multiple images. Supported formats are JPEG, PNG, and WebP, up to 15 MiB
-  each. Content is decoded, normalized, and thumbnailed before storage.
-- `GET /reactions/{id}/photos/{photo_id}/thumbnail` and `/original` return
-  private image bytes. Send the bearer token on these requests as well.
-- `DELETE /reactions/{id}/photos/{photo_id}` removes metadata and queues file
-  cleanup.
+1. Verify database and private-media backups and a restore path. Rehearse `0045`, the V2 API and portal, and the cleanup on QA. Inventory V1 drink, reaction, photo, and cleanup-key counts; stop V1 writes before cleanup.
+2. Promote the reviewed V2 backend and portal after the additive migration. Verify empty V2 catalogs/history, protected access, logging, reaction associations, photos, and reporting.
+3. After accepting V2, run `python -m backend.scripts.drink_tracker_v1_cleanup --config <operator-config> --media-root <private-media-root> --expected-drinks N --expected-reactions N --expected-photos N` for a dry run. Review the exact counts and media-key inventory. Run the same command with `--execute` only under separate explicit destructive-cleanup approval. The script locks only the six V1 tables, deletes indexed V1 test photo files, syncs media directories, and drops only those tables. It aborts on count changes or V1/V2 photo-key overlap. It does not change `schema_migrations` or V2 data. Repeating it after success reports that V1 tables are already removed.
 
-The operator must set `REMIHUB_DRINK_TRACKER_MEDIA_ROOT` to an existing,
-persistent, writable directory outside the release and temporary directories.
-The service creates private `originals` and `thumbnails` subdirectories and
-retries queued cleanup on startup and periodically. The migration must be
-applied by RemiHub before enabling the portal. Its down migration destroys
-Drink Tracker records and metadata; export data and photos first.
+Before cleanup, the old application can be restored while the additive V2 schema remains. After cleanup, rollback requires the verified database and media backups; neither `0045.down.sql` nor migration history can recover deleted V1 records or files. RemiHub owns all migration, cleanup, deployment, and rollback operations.

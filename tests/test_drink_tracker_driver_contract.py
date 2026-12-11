@@ -41,18 +41,17 @@ class DrinkTrackerDriverContractTests(unittest.IsolatedAsyncioTestCase):
 
     def test_reaction_links_use_driver_supported_text_array(self):
         # PostgreSQL text[] has a default psycopg2 caster; uuid[] does not.
-        self.assertIn("l.drink_id::text", self.service.REACTION_SELECT)
+        self.assertIn("l.consumption_id::text", self.service.REACTION_SELECT)
         self.assertIn("'{}'::text[]", self.service.REACTION_SELECT)
         self.assertIn(1009, string_types)
         drink_id = uuid4()
         decoded = string_types[1009]("{" + str(drink_id) + "}", None)
         self.assertEqual(string_types[1009]("{}", None), [])
-        row = {"id": uuid4(), "severity": 4, "symptoms": [], "body_areas": [],
-               "onset_at": datetime.now(timezone.utc), "duration_minutes": None,
-               "timing_relative_minutes": None, "treatments": [], "notes": None,
-               "drink_ids": decoded, "created_by": None, "updated_by": None,
-               "created_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}
-        self.assertEqual(self.models.ReactionOut.model_validate(row).drink_ids, [drink_id])
+        row = {"id": uuid4(), "severity": 4, "body_areas": [],
+               "occurred_at": datetime.now(timezone.utc), "onset_at": datetime.now(timezone.utc), "duration_minutes": None,
+               "treatment": None, "symptom_ids": [], "notes": None,
+               "consumption_ids": decoded, "created_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}
+        self.assertEqual(self.models.ReactionOut.model_validate(row).consumption_ids, [drink_id])
 
     async def test_upload_uses_sql_adaptable_photo_key(self):
         reaction_id = str(uuid4())

@@ -55,7 +55,7 @@ def _present(row):
 
 def photo(cur, reaction_id, photo_id):
     db.reaction(cur, reaction_id)
-    return db._one(cur, "SELECT * FROM public.drink_tracker_photos WHERE id=%s AND reaction_id=%s",
+    return db._one(cur, "SELECT * FROM public.drink_tracker_v2_photos WHERE id=%s AND reaction_id=%s",
                    (photo_id, reaction_id), "Photo not found")
 
 
@@ -78,7 +78,7 @@ async def upload(user_id, reaction_id, file: UploadFile):
             cur.execute("SELECT pg_advisory_lock(hashtextextended(%s,0))", (str(key),))
             locked = True
             db.reaction(cur, reaction_id)
-            cur.execute("INSERT INTO public.drink_tracker_photo_cleanup(storage_key) VALUES (%s)", (str(key),))
+            cur.execute("INSERT INTO public.drink_tracker_v2_photo_cleanup(storage_key) VALUES (%s)", (str(key),))
         conn.commit()
         image_tools._atomic_file(original_path, original)
         image_tools._atomic_file(thumbnail_path, thumbnail)
@@ -86,12 +86,12 @@ async def upload(user_id, reaction_id, file: UploadFile):
         image_tools._fsync_directory(thumbnail_path.parent)
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             db.reaction(cur, reaction_id)
-            cur.execute("""INSERT INTO public.drink_tracker_photos
-                (reaction_id,storage_key,original_filename,content_type,byte_size,uploaded_by)
-                VALUES (%s,%s,%s,%s,%s,%s) RETURNING *""",
-                (reaction_id, str(key), name, mime, len(original), user_id))
+            cur.execute("""INSERT INTO public.drink_tracker_v2_photos
+                (reaction_id,storage_key,original_filename,content_type,byte_size)
+                VALUES (%s,%s,%s,%s,%s) RETURNING *""",
+                (reaction_id, str(key), name, mime, len(original)))
             row = cur.fetchone()
-            cur.execute("DELETE FROM public.drink_tracker_photo_cleanup WHERE storage_key=%s", (str(key),))
+            cur.execute("DELETE FROM public.drink_tracker_v2_photo_cleanup WHERE storage_key=%s", (str(key),))
         conn.commit()
         return _present(row)
     except Exception:
@@ -108,16 +108,16 @@ async def upload(user_id, reaction_id, file: UploadFile):
 def list_photos(reaction_id):
     with db.transaction() as cur:
         db.reaction(cur, reaction_id)
-        cur.execute("SELECT * FROM public.drink_tracker_photos WHERE reaction_id=%s ORDER BY uploaded_at,id", (reaction_id,))
+        cur.execute("SELECT * FROM public.drink_tracker_v2_photos WHERE reaction_id=%s ORDER BY uploaded_at,id", (reaction_id,))
         return [_present(row) for row in cur.fetchall()]
 
 
 def delete_photo(reaction_id, photo_id):
     with db.transaction() as cur:
         row = photo(cur, reaction_id, photo_id)
-        cur.execute("INSERT INTO public.drink_tracker_photo_cleanup(storage_key) VALUES (%s) ON CONFLICT DO NOTHING",
+        cur.execute("INSERT INTO public.drink_tracker_v2_photo_cleanup(storage_key) VALUES (%s) ON CONFLICT DO NOTHING",
                     (str(row["storage_key"]),))
-        cur.execute("DELETE FROM public.drink_tracker_photos WHERE id=%s", (photo_id,))
+        cur.execute("DELETE FROM public.drink_tracker_v2_photos WHERE id=%s", (photo_id,))
     try:
         reconcile_cleanup()
     except Exception:
@@ -137,15 +137,15 @@ def file_for(reaction_id, photo_id, variant):
 def reconcile_cleanup():
     root = storage_root()
     with db.transaction() as cur:
-        cur.execute("SELECT storage_key FROM public.drink_tracker_photo_cleanup ORDER BY queued_at LIMIT 100 FOR UPDATE SKIP LOCKED")
+        cur.execute("SELECT storage_key FROM public.drink_tracker_v2_photo_cleanup ORDER BY queued_at LIMIT 100 FOR UPDATE SKIP LOCKED")
         for row in cur.fetchall():
             key = row["storage_key"]
             cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0)) AS acquired", (str(key),))
             if not cur.fetchone()["acquired"]:
                 continue
-            cur.execute("SELECT 1 FROM public.drink_tracker_photos WHERE storage_key=%s", (str(key),))
+            cur.execute("SELECT 1 FROM public.drink_tracker_v2_photos WHERE storage_key=%s", (str(key),))
             if cur.fetchone():
-                cur.execute("DELETE FROM public.drink_tracker_photo_cleanup WHERE storage_key=%s", (str(key),))
+                cur.execute("DELETE FROM public.drink_tracker_v2_photo_cleanup WHERE storage_key=%s", (str(key),))
                 continue
             try:
                 for mime, _ in image_tools.FORMATS.values():
@@ -156,7 +156,7 @@ def reconcile_cleanup():
                     for pending in (root / folder).glob(f".{key}.*.pending"):
                         pending.unlink(missing_ok=True)
                     image_tools._fsync_directory(root / folder)
-                cur.execute("DELETE FROM public.drink_tracker_photo_cleanup WHERE storage_key=%s", (str(key),))
+                cur.execute("DELETE FROM public.drink_tracker_v2_photo_cleanup WHERE storage_key=%s", (str(key),))
             except OSError:
                 logger.exception("Drink Tracker photo cleanup will retry")
 

@@ -1,39 +1,40 @@
 import unittest
 from uuid import uuid4
-
 from pydantic import ValidationError
-
-from backend.models.drink_tracker_models import DrinkCreate, DrinkPatch, ReactionCreate, ReactionPatch
-
+from backend.models.drink_tracker_models import (
+    ConsumptionCreate, ConsumptionPatch, DrinkCreate, DrinkPatch,
+    ReactionCreate, ReactionPatch, SymptomCreate,
+)
 
 class DrinkTrackerContractTests(unittest.TestCase):
-    def test_quick_drink_has_safe_defaults_and_requires_offset(self):
-        item = DrinkCreate(name="Beer", consumed_at="2026-12-10T19:30:00-05:00")
-        self.assertEqual(item.quantity, 1)
-        self.assertEqual(item.quantity_unit, "serving")
-        self.assertEqual(item.ingredients, [])
+    def test_catalog_and_quick_consumption_are_separate(self):
+        drink = DrinkCreate(name='Beer', ingredients=['barley'], mixers=[])
+        self.assertEqual(drink.name, 'Beer')
+        record = ConsumptionCreate(drink_id=uuid4(), consumed_at='2026-12-10T19:30:00-05:00')
+        self.assertEqual(record.quantity, 1)
+        self.assertEqual(record.quantity_unit, 'serving')
         with self.assertRaises(ValidationError):
-            DrinkCreate(name="Beer", consumed_at="2026-12-10T19:30:00")
-
-    def test_drink_limits_and_required_patch_fields(self):
-        for changed in ({"quantity": 0}, {"abv": 101}, {"ingredients": [" "]}):
-            with self.subTest(changed=changed), self.assertRaises(ValidationError):
-                DrinkCreate(name="Beer", consumed_at="2026-12-10T19:30:00Z", **changed)
+            ConsumptionCreate(drink_id=uuid4(), consumed_at='2026-12-10T19:30:00')
         with self.assertRaises(ValidationError):
-            DrinkPatch(name=None)
+            DrinkCreate(name='Beer', consumed_at='2026-12-10T19:30:00Z')
 
-    def test_later_reaction_can_link_multiple_drinks_or_none(self):
+    def test_limits_and_patch_rules(self):
+        with self.assertRaises(ValidationError): DrinkCreate(name='Beer', abv=101)
+        with self.assertRaises(ValidationError): DrinkCreate(name='Beer', ingredients=[' '])
+        with self.assertRaises(ValidationError): DrinkPatch(name=None)
+        with self.assertRaises(ValidationError): ConsumptionPatch(quantity=None)
+        with self.assertRaises(ValidationError): SymptomCreate(name=' ')
+
+    def test_reaction_supports_independent_and_cross_day_records(self):
         ids = [uuid4(), uuid4()]
-        item = ReactionCreate(severity=0, onset_at="2026-12-12T09:00:00Z", drink_ids=ids)
-        self.assertEqual(item.drink_ids, ids)
-        self.assertEqual(ReactionCreate(severity=6).drink_ids, [])
+        item = ReactionCreate(occurred_at='2026-12-12T09:00:00Z', severity=0,
+                              consumption_ids=ids, symptom_ids=[uuid4()])
+        self.assertEqual(item.consumption_ids, ids)
+        self.assertEqual(ReactionCreate(occurred_at='2026-12-12T09:00:00Z', severity=6).consumption_ids, [])
         with self.assertRaises(ValidationError):
-            ReactionCreate(severity=11)
+            ReactionCreate(occurred_at='2026-12-12T09:00:00Z', severity=11)
         with self.assertRaises(ValidationError):
-            ReactionCreate(severity=3, drink_ids=[ids[0], ids[0]])
-        with self.assertRaises(ValidationError):
-            ReactionPatch(severity=None)
+            ReactionCreate(occurred_at='2026-12-12T09:00:00Z', severity=3, consumption_ids=[ids[0], ids[0]])
+        with self.assertRaises(ValidationError): ReactionPatch(severity=None)
 
-
-if __name__ == "__main__":
-    unittest.main()
+if __name__ == '__main__': unittest.main()
