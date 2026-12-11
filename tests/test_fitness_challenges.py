@@ -69,6 +69,147 @@ class Cursor:
 
 
 class ChallengeTests(unittest.TestCase):
+    def test_steps_configuration_and_integer_contract(self):
+        base = {"name": "Steps", "challenge_type": "cumulative_steps", "start_date": "2026-12-01",
+                "deadline": "2026-12-11", "participant_ids": [USER], "competition_mode": "most_steps"}
+        self.assertIsNone(ChallengeCreate(**base).target_steps)
+        self.assertEqual(ChallengeCreate(**base, target_steps=10000).target_steps, 10000)
+        for changes in ({"competition_mode": "first_to_goal"}, {"target_steps": 0},
+                        {"target_steps": 1.5}, {"activity": "Walking"}, {"target_distance_miles": 10}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                ChallengeCreate(**{**base, **changes})
+        self.assertEqual(ChallengeCreate(**{**base, "competition_mode": "first_to_goal", "target_steps": 1}).target_steps, 1)
+        for count in (-1, 1.5, "1", True, 2147483648):
+            with self.subTest(count=count), self.assertRaises(ValueError):
+                EntryCreate(activity_date="2026-12-01", step_count=count)
+        self.assertEqual(EntryCreate(activity_date="2026-12-01", step_count=0).step_count, 0)
+
+    def test_steps_standings_average_missing_zero_ties_and_corrections(self):
+        challenge = {"id": CHALLENGE, "start_date": date(2026, 12, 1), "deadline": date(2026, 12, 3),
+                     "competition_mode": "most_steps", "target_steps": None}
+        members = [{"user_id": USER, "display_name": "User", "email": "u@example.invalid"},
+                   {"user_id": OTHER, "display_name": "Other", "email": "o@example.invalid"}]
+        entries = {(CHALLENGE, USER): [{"activity_date": date(2026, 12, 1), "step_count": 0},
+                                     {"activity_date": date(2026, 12, 3), "step_count": 300}],
+                   (CHALLENGE, OTHER): [{"activity_date": date(2026, 12, 2), "step_count": 300}]}
+        rows, result = service._steps_standings(challenge, members, entries, date(2026, 12, 4))
+        self.assertEqual([row["rank"] for row in rows], [1, 1])
+        self.assertEqual(set(result["winner_ids"]), {USER, OTHER})
+        self.assertEqual((rows[1]["daily_average_steps"], rows[1]["recorded_days"],
+                          rows[1]["zero_step_days"], rows[1]["unreported_elapsed_days"]), (100, 2, 1, 1))
+        self.assertIsNone(rows[0]["goal_percent_complete"])
+        entries[(CHALLENGE, USER)][1]["step_count"] = 301
+        rows, result = service._steps_standings(challenge, members, entries, date(2026, 12, 4))
+        self.assertEqual(result["winner_ids"], [USER])
+        self.assertEqual(rows[1]["steps_behind_leader"], 1)
+
+    def test_steps_race_uses_activity_date_and_recalculates_winner(self):
+        challenge = {"id": CHALLENGE, "start_date": date(2026, 12, 1), "deadline": date(2026, 12, 3),
+                     "competition_mode": "first_to_goal", "target_steps": 100}
+        members = [{"user_id": USER, "display_name": "User", "email": "u@example.invalid"},
+                   {"user_id": OTHER, "display_name": "Other", "email": "o@example.invalid"}]
+        entries = {(CHALLENGE, USER): [{"activity_date": date(2026, 12, 1), "step_count": 40},
+                                     {"activity_date": date(2026, 12, 2), "step_count": 60}],
+                   (CHALLENGE, OTHER): [{"activity_date": date(2026, 12, 2), "step_count": 100}]}
+        rows, result = service._steps_standings(challenge, members, entries, date(2026, 12, 2))
+        self.assertEqual(set(result["winner_ids"]), {USER, OTHER})
+        self.assertEqual(result["winning_date"], date(2026, 12, 2))
+        entries[(CHALLENGE, USER)][0]["step_count"] = 100
+        rows, result = service._steps_standings(challenge, members, entries, date(2026, 12, 4))
+        self.assertEqual(result["winner_ids"], [USER])
+        entries[(CHALLENGE, USER)] = []
+        entries[(CHALLENGE, OTHER)] = []
+        self.assertEqual(service._steps_standings(challenge, members, entries, date(2026, 12, 4))[1]["status"], "no_winner")
+
+    def test_steps_entry_dates_membership_and_shared_photo_guard(self):
+        challenge = {"id": CHALLENGE, "challenge_type": "cumulative_steps",
+                     "start_date": date(2026, 12, 1), "deadline": date(2026, 12, 3)}
+        for day in (date(2026, 11, 30), date(2026, 12, 4)):
+            cur = Cursor([challenge])
+            @contextmanager
+            def tx():
+                yield cur
+            with patch.object(service, "transaction", tx), patch.object(service, "current_fitness_date", return_value=date(2026, 12, 5)):
+                with self.assertRaises(service.Conflict):
+                    service.create_entry(CHALLENGE, USER, {"activity_date": day, "step_count": 0})
+        cur = Cursor([challenge, {"id": ENTRY, "distance_miles": Decimal("0"), "step_count": 0}])
+        @contextmanager
+        def tx():
+            yield cur
+        with patch.object(service, "transaction", tx), patch.object(service, "current_fitness_date", return_value=date(2026, 12, 5)):
+            created = service.create_entry(CHALLENGE, USER, {"activity_date": date(2026, 12, 3), "step_count": 0})
+        self.assertIsNone(created["distance_miles"])
+        self.assertIn("fitness_challenge_memberships", cur.queries[0][0])
+        self.assertIn("step_count", cur.queries[-1][0])
+        cur = Cursor([challenge])
+        with patch.object(service, "transaction", tx), patch.object(service, "current_fitness_date", return_value=date(2026, 12, 2)):
+            with self.assertRaises(service.Conflict):
+                service.create_entry(CHALLENGE, USER, {"activity_date": date(2026, 12, 3), "step_count": 5})
+        cur = Cursor([challenge, None])
+        with patch.object(service, "transaction", tx), patch.object(service, "current_fitness_date", return_value=date(2026, 12, 5)):
+            with self.assertRaises(service.NotFound):
+                media._photo(cur, CHALLENGE, ENTRY, ENTRY, OTHER, owner=True)
+
+    def test_steps_migration_has_persistence_uniqueness(self):
+        from pathlib import Path
+        migration = (Path(__file__).resolve().parents[1] / "backend/database/migrations/0046_fitness_steps_challenges.up.sql").read_text()
+        self.assertIn("CREATE UNIQUE INDEX fitness_challenge_entries_steps_day_unique", migration)
+        self.assertIn("ON public.fitness_challenge_entries(challenge_id, user_id, activity_date)", migration)
+        self.assertIn("WHERE step_count IS NOT NULL", migration)
+
+    def test_steps_duplicate_index_violation_becomes_conflict(self):
+        class Duplicate(Exception):
+            diag = type("Diag", (), {"constraint_name": "fitness_challenge_entries_steps_day_unique"})()
+
+        cur = Cursor([])
+        with patch.object(service, "UniqueViolation", Duplicate), patch.object(service, "_one", side_effect=Duplicate):
+            with self.assertRaisesRegex(service.Conflict, "already exists"):
+                service._step_write(cur, "INSERT INTO entries VALUES (%s)", [1])
+
+    def test_steps_entry_correction_preserves_owner_and_rejects_future(self):
+        challenge = {"id": CHALLENGE, "challenge_type": "cumulative_steps",
+                     "start_date": date(2026, 12, 1), "deadline": date(2026, 12, 3)}
+        entry = {"id": ENTRY, "user_id": USER, "activity_date": date(2026, 12, 3),
+                 "distance_miles": Decimal("0"), "step_count": 0, "workout_details": None}
+        cur = Cursor([challenge, challenge, entry, {**entry, "step_count": 100}])
+
+        @contextmanager
+        def tx():
+            yield cur
+
+        with patch.object(service, "transaction", tx), patch.object(service, "current_fitness_date", return_value=date(2026, 12, 5)):
+            corrected = service.update_entry(CHALLENGE, ENTRY, USER, {"step_count": 100})
+        self.assertEqual(corrected["step_count"], 100)
+        self.assertIsNone(corrected["distance_miles"])
+        self.assertIn("e.user_id=%s", cur.queries[2][0])
+        cur = Cursor([challenge, challenge, entry])
+        with patch.object(service, "transaction", tx), patch.object(service, "current_fitness_date", return_value=date(2026, 12, 2)):
+            with self.assertRaises(service.Conflict):
+                service.update_entry(CHALLENGE, ENTRY, USER, {"step_count": 100})
+
+    def test_steps_detail_uses_shared_membership_and_entries(self):
+        challenge = {"id": UUID(CHALLENGE), "challenge_type": "cumulative_steps",
+                     "start_date": date(2026, 12, 1), "deadline": date(2026, 12, 3),
+                     "activity": "Steps", "target_distance_miles": Decimal("1"),
+                     "competition_mode": "most_steps", "target_steps": None}
+        member = {"user_id": UUID(USER), "email": "user@example.invalid",
+                  "display_name": "User", "total_distance_miles": Decimal("0")}
+        entry = {"challenge_id": UUID(CHALLENGE), "user_id": UUID(USER),
+                 "activity_date": date(2026, 12, 3), "step_count": 1234}
+        cur = Cursor([challenge, [member], [entry]])
+
+        @contextmanager
+        def tx():
+            yield cur
+
+        with patch.object(service, "transaction", tx), patch.object(service, "current_fitness_date", return_value=date(2026, 12, 4)):
+            result = service.detail(CHALLENGE, USER)
+        self.assertEqual(result["participants"][0]["total_steps"], 1234)
+        self.assertEqual(result["competition_result"]["winner_ids"], [UUID(USER)])
+        self.assertIsNone(result["target_distance_miles"])
+        self.assertIn("fitness_challenge_memberships", cur.queries[0][0])
+        self.assertIn("step_count IS NOT NULL", cur.queries[-1][0])
+
     def test_entry_duration_contract_accepts_exact_seconds_and_optional_duration(self):
         base = {"activity_date": "2026-12-02", "distance_miles": "1.25"}
         self.assertIsNone(EntryCreate(**base).duration_seconds)

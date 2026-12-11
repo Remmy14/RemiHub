@@ -52,6 +52,7 @@ const dateToday = () => {
 };
 const label = (name: string | null, email: string) => name || email;
 const miles = (value: number) => Number(value).toFixed(2);
+const steps = (value: number) => Number(value).toLocaleString("en-US", { maximumFractionDigits: 0 });
 
 export default function FitnessChallengesScreen() {
   const { user } = useAuth();
@@ -75,6 +76,8 @@ export default function FitnessChallengesScreen() {
   const [weeklyGoal, setWeeklyGoal] = useState("3");
   const [checkinDay, setCheckinDay] = useState("0");
   const [weightGoal, setWeightGoal] = useState("");
+  const [competitionMode, setCompetitionMode] = useState<"most_steps" | "first_to_goal">("most_steps");
+  const [stepGoal, setStepGoal] = useState("");
   const [startDate, setStartDate] = useState(dateToday());
   const [deadline, setDeadline] = useState(dateToday());
   const [target, setTarget] = useState("50");
@@ -82,6 +85,7 @@ export default function FitnessChallengesScreen() {
   const [editingEntry, setEditingEntry] = useState<string | null>(null);
   const [entryDate, setEntryDate] = useState(dateToday());
   const [distance, setDistance] = useState("");
+  const [stepCount, setStepCount] = useState("");
   const [workoutDetails, setWorkoutDetails] = useState("");
   const [durationHours, setDurationHours] = useState("");
   const [durationMinutes, setDurationMinutes] = useState("");
@@ -131,6 +135,7 @@ export default function FitnessChallengesScreen() {
     setActivity(item?.activity || "Walking"); setActivityDescription(item?.activity_description || "");
     setWeeklyGoal(String(item?.required_workouts_per_week || 3)); setStartDate(item?.start_date || dateToday());
     setCheckinDay(String(item?.weekly_checkin_day ?? 0)); setWeightGoal(item?.target_weight_loss_percent == null ? "" : String(item.target_weight_loss_percent));
+    setCompetitionMode(item?.competition_mode || "most_steps"); setStepGoal(item?.target_steps == null ? "" : String(item.target_steps));
     setDeadline(item?.deadline || dateToday()); setTarget(String(item?.target_distance_miles || 50));
     setParticipantIds(item?.participants?.map((person) => person.user_id) || []);
   }
@@ -142,6 +147,8 @@ export default function FitnessChallengesScreen() {
           ? { weekly_checkin_day: Number(checkinDay), target_weight_loss_percent: weightGoal ? Number(weightGoal) : null }
           : challengeType === "weekly_workouts"
           ? { activity_description: activityDescription || null, required_workouts_per_week: Number(weeklyGoal) }
+          : challengeType === "cumulative_steps"
+          ? { competition_mode: competitionMode, target_steps: stepGoal ? Number(stepGoal) : null }
           : { activity, target_distance_miles: Number(target) }) };
       if (editingChallenge && selected) {
         const originalIds = detail?.participants?.map((person) => person.user_id) || [];
@@ -174,6 +181,7 @@ export default function FitnessChallengesScreen() {
   function editActivity(entry?: Entry) {
     setEditingEntry(entry?.id || null); setEntryDate(entry?.activity_date || detail?.today || dateToday());
     setDistance(entry?.distance_miles != null ? String(entry.distance_miles) : "");
+    setStepCount(entry?.step_count != null ? String(entry.step_count) : "");
     setWorkoutDetails(entry?.workout_details || "");
     const [hours, minutes, seconds] = durationParts(entry?.duration_seconds ?? null);
     setDurationHours(hours); setDurationMinutes(minutes); setDurationRemainingSeconds(seconds);
@@ -183,10 +191,15 @@ export default function FitnessChallengesScreen() {
     event.preventDefault(); if (!selected) return;
     setBusy(true); setError("");
     try {
+      if (detail?.challenge_type === "cumulative_steps" && (!/^\d+$/.test(stepCount) || Number(stepCount) > 2147483647)) {
+        throw new Error("Enter a whole step count from 0 to 2,147,483,647");
+      }
       const totalDurationSeconds = durationSeconds(durationHours, durationMinutes, durationRemainingSeconds);
       const data = { activity_date: entryDate,
-        ...(detail?.challenge_type === "weekly_workouts" ? { workout_details: workoutDetails || null } : { distance_miles: Number(distance) }),
-        duration_seconds: totalDurationSeconds, notes: notes || null };
+        ...(detail?.challenge_type === "weekly_workouts" ? { workout_details: workoutDetails || null }
+          : detail?.challenge_type === "cumulative_steps" ? { step_count: Number(stepCount) }
+          : { distance_miles: Number(distance) }),
+        ...(detail?.challenge_type === "cumulative_steps" ? {} : { duration_seconds: totalDurationSeconds }), notes: notes || null };
       const saved = editingEntry ? await updateEntry(selected, editingEntry, data) : await createEntry(selected, data);
       setEditingEntry(saved.id);
       for (const file of files) await uploadPhoto(selected, saved.id, file);
@@ -197,7 +210,7 @@ export default function FitnessChallengesScreen() {
     } finally { setBusy(false); }
   }
   async function removeEntry(entryId: string) {
-    if (!selected || !window.confirm("Delete this activity and its photos?")) return;
+    if (!selected || !window.confirm("Delete this entry and its photos?")) return;
     try { await deleteEntry(selected, entryId); await Promise.all([loadDetail(selected), loadList()]); }
     catch (caught) { setError(String(caught)); }
   }
@@ -221,7 +234,7 @@ export default function FitnessChallengesScreen() {
       <h2 className="text-xl font-bold">{editingChallenge ? "Manage challenge" : "New challenge"}</h2>
       {!editingChallenge && <label className="block">Goal type<select className={inputClass} value={challengeType} onChange={(e) => setChallengeType(e.target.value as Challenge["challenge_type"])}>
         <option value="cumulative_distance">Cumulative distance</option><option value="weekly_workouts">Weekly workouts</option>
-        <option value="percentage_weight_loss">Percentage weight loss</option>
+        <option value="percentage_weight_loss">Percentage weight loss</option><option value="cumulative_steps">Steps</option>
       </select></label>}
       <div className="grid gap-4 sm:grid-cols-2">
         <label>Name<input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} required maxLength={160} /></label>
@@ -230,6 +243,9 @@ export default function FitnessChallengesScreen() {
         <label>Deadline<input className={inputClass} type="date" min={startDate} value={deadline} onChange={(e) => setDeadline(e.target.value)} required /></label>
         {challengeType === "cumulative_distance" ? <label>Target miles per participant<input className={inputClass} type="number" min="0.01" step="0.01" value={target} onChange={(e) => setTarget(e.target.value)} required /></label>
           : challengeType === "weekly_workouts" ? <label>Required workouts per week<input className={inputClass} type="number" min="1" max="1000" step="1" value={weeklyGoal} onChange={(e) => setWeeklyGoal(e.target.value)} required /></label>
+          : challengeType === "cumulative_steps" ? <><label>Competition mode<select className={inputClass} value={competitionMode} onChange={(e) => setCompetitionMode(e.target.value as "most_steps" | "first_to_goal")}>
+              <option value="most_steps">Most steps at deadline</option><option value="first_to_goal">First to goal</option>
+            </select></label><label>Step goal {competitionMode === "first_to_goal" ? "(required)" : "(optional)"}<input className={inputClass} type="number" min="1" max="2147483647" step="1" value={stepGoal} onChange={(e) => setStepGoal(e.target.value)} required={competitionMode === "first_to_goal"} /></label></>
           : <><label>Weekly check-in day<select className={inputClass} value={checkinDay} onChange={(e) => setCheckinDay(e.target.value)}>
             {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((day, index) => <option key={day} value={index}>{day}</option>)}
           </select></label><label>Percentage goal (optional)<input className={inputClass} type="number" min="0.01" max="100" step="0.01" value={weightGoal} onChange={(e) => setWeightGoal(e.target.value)} /></label></>}
@@ -252,10 +268,10 @@ export default function FitnessChallengesScreen() {
           <h2 className="mb-2 text-lg font-bold capitalize">{status}</h2>
           <div className="space-y-2">{list.filter((item) => item.status === status).map((item) => <button key={item.id} onClick={() => selectChallenge(item.id)}
             className={`w-full rounded-xl border p-3 text-left shadow-sm ${selected === item.id ? "border-blue-600 bg-blue-50" : "bg-white"}`}>
-            <span className="block font-bold">{item.name}</span><span className="text-sm text-slate-600">{item.challenge_type === "percentage_weight_loss" ? "Private check-ins · opt-in ranking" : item.challenge_type === "weekly_workouts" ? `${item.required_workouts_per_week} workouts/week` : `${item.activity} · ${miles(item.target_distance_miles || 0)} miles`} · Ends {item.deadline}</span>
+            <span className="block font-bold">{item.name}</span><span className="text-sm text-slate-600">{item.challenge_type === "percentage_weight_loss" ? "Private check-ins · opt-in ranking" : item.challenge_type === "weekly_workouts" ? `${item.required_workouts_per_week} workouts/week` : item.challenge_type === "cumulative_steps" ? item.competition_mode === "first_to_goal" ? `First to ${steps(item.target_steps || 0)} steps` : "Most steps" : `${item.activity} · ${miles(item.target_distance_miles || 0)} miles`} · Ends {item.deadline}</span>
             {item.challenge_type !== "percentage_weight_loss" && item.participants?.map((person) => <span key={person.user_id} className="mt-2 block text-xs text-slate-600">
-              <span className="flex justify-between gap-2"><span>{label(person.display_name, person.email)}</span><span>{item.challenge_type === "weekly_workouts" ? person.current_week ? `${person.current_week.workout_count}/${person.current_week.required_workouts} this week` : `${person.total_workouts ?? 0} workouts` : `${miles(person.total_distance_miles || 0)} mi · ${person.percent_complete}%`}</span></span>
-              <span className="mt-1 block h-2 rounded-full bg-slate-200"><span className="block h-full rounded-full bg-blue-600" style={{ width: `${Math.min(100, person.percent_complete ?? person.current_week?.percent_complete ?? 0)}%` }} /></span>
+              <span className="flex justify-between gap-2"><span>{label(person.display_name, person.email)}</span><span>{item.challenge_type === "cumulative_steps" ? `${steps(person.total_steps ?? 0)} steps` : item.challenge_type === "weekly_workouts" ? person.current_week ? `${person.current_week.workout_count}/${person.current_week.required_workouts} this week` : `${person.total_workouts ?? 0} workouts` : `${miles(person.total_distance_miles || 0)} mi · ${person.percent_complete}%`}</span></span>
+              {item.challenge_type !== "cumulative_steps" && <span className="mt-1 block h-2 rounded-full bg-slate-200"><span className="block h-full rounded-full bg-blue-600" style={{ width: `${Math.min(100, person.percent_complete ?? person.current_week?.percent_complete ?? 0)}%` }} /></span>}
             </span>)}
           </button>)}</div>
         </section>)}
@@ -267,13 +283,21 @@ export default function FitnessChallengesScreen() {
           <WeightChallengePanel key={detail.id} challenge={detail} userId={user?.id} refreshChallenge={async () => { await loadDetail(detail.id); await loadList(); }} />
         </> : detail ? <>
           <section className="rounded-xl border bg-white p-5 shadow-sm">
-            <div className="flex flex-wrap justify-between gap-2"><div><h2 className="text-2xl font-black">{detail.name}</h2><p className="text-slate-600">{detail.start_date} to {detail.deadline} · {detail.challenge_type === "weekly_workouts" ? `${detail.required_workouts_per_week} workouts/week` : `${detail.activity} · ${miles(detail.target_distance_miles || 0)} miles each`}</p></div>
+            <div className="flex flex-wrap justify-between gap-2"><div><h2 className="text-2xl font-black">{detail.name}</h2><p className="text-slate-600">{detail.start_date} to {detail.deadline} · {detail.challenge_type === "weekly_workouts" ? `${detail.required_workouts_per_week} workouts/week` : detail.challenge_type === "cumulative_steps" ? detail.competition_mode === "first_to_goal" ? `First to ${steps(detail.target_steps || 0)} steps` : "Most steps at deadline" : `${detail.activity} · ${miles(detail.target_distance_miles || 0)} miles each`}</p></div>
               {admin && <button className="font-semibold text-blue-700" onClick={() => beginAdmin(detail)}>Manage</button>}</div>
             {detail.description && <p className="mt-3 whitespace-pre-wrap">{detail.description}</p>}
             {detail.activity_description && <p className="mt-3 whitespace-pre-wrap text-slate-600">{detail.activity_description}</p>}
+            {detail.challenge_type === "cumulative_steps" && detail.competition_result && <div className="mt-4 rounded-lg bg-blue-50 p-3 text-sm">
+              <strong>{detail.competition_result.status === "decided" ? "Winner" : detail.competition_result.status === "no_winner" ? "No winner" : "Current leader"}</strong>{detail.competition_result.status === "decided" && detail.competition_result.winner_ids.length > 1 ? "s" : ""}: {detail.competition_result.status === "no_winner" ? "No participant reached the goal by the deadline." : detail.competition_result.status === "decided" ? detail.participants?.filter((person) => detail.competition_result?.winner_ids.includes(person.user_id)).map((person) => label(person.display_name, person.email)).join(", ") : detail.participants?.filter((person) => person.total_steps === detail.competition_result?.leading_steps).map((person) => label(person.display_name, person.email)).join(", ")}
+              {detail.competition_result.winning_date && <span> · Reached goal on {detail.competition_result.winning_date}</span>}
+            </div>}
             <div className="mt-5 grid gap-3 sm:grid-cols-2">{detail.participants?.map((person) => <div key={person.user_id} className="rounded-lg bg-slate-50 p-3">
-              <div className="flex justify-between gap-2"><strong>{label(person.display_name, person.email)}</strong><span>{detail.challenge_type === "weekly_workouts" ? `${person.total_workouts ?? 0} total workouts` : `${miles(person.total_distance_miles || 0)} mi`}</span></div>
-              {detail.challenge_type === "weekly_workouts" ? <>
+              <div className="flex justify-between gap-2"><strong>{label(person.display_name, person.email)}</strong><span>{detail.challenge_type === "cumulative_steps" ? `#${person.rank} · ${steps(person.total_steps ?? 0)} steps` : detail.challenge_type === "weekly_workouts" ? `${person.total_workouts ?? 0} total workouts` : `${miles(person.total_distance_miles || 0)} mi`}</span></div>
+              {detail.challenge_type === "cumulative_steps" ? <>
+                <p className="mt-2 text-sm">{steps(person.daily_average_steps ?? 0)} steps/day · {steps(person.steps_behind_leader ?? 0)} behind leader</p>
+                <p className="mt-1 text-sm text-slate-600">{person.recorded_days ?? 0} recorded days ({person.zero_step_days ?? 0} with zero steps) · {person.unreported_elapsed_days ?? 0} unreported elapsed days</p>
+                {detail.target_steps != null && <><div className="mt-2 h-3 rounded-full bg-slate-200" role="progressbar" aria-valuenow={person.goal_percent_complete ?? 0} aria-valuemin={0} aria-valuemax={100} aria-label={`${label(person.display_name, person.email)} step goal progress`}><div className="h-full rounded-full bg-blue-600" style={{ width: `${person.goal_percent_complete ?? 0}%` }} /></div><p className="mt-1 text-sm">{person.goal_percent_complete}% of {steps(detail.target_steps)} steps · {steps(person.steps_to_goal ?? 0)} remaining{person.goal_reached_on ? ` · Reached ${person.goal_reached_on}` : ""}</p></>}
+              </> : detail.challenge_type === "weekly_workouts" ? <>
                 <p className="mt-2 text-sm">{person.current_week ? `${person.current_week.workout_count}/${person.current_week.required_workouts} this week (${person.current_week.eligible_start}–${person.current_week.eligible_end})` : "No active week"}</p>
                 {person.current_week && <div className="mt-2 h-3 rounded-full bg-slate-200" role="progressbar" aria-valuenow={person.current_week.percent_complete} aria-valuemin={0} aria-valuemax={100} aria-label={`${label(person.display_name, person.email)} weekly progress`}><div className="h-full rounded-full bg-blue-600" style={{ width: `${person.current_week.percent_complete}%` }} /></div>}
                 <p className="mt-2 text-sm text-slate-600">{person.successful_weeks}/{person.completed_weeks} successful weeks ({person.success_percentage}%) · Current streak {person.current_success_streak} · Longest streak {person.longest_success_streak}</p>
@@ -285,25 +309,26 @@ export default function FitnessChallengesScreen() {
             </div>)}</div>
           </section>
           {(detail.participants?.some((person) => person.user_id === user?.id) && !(detail.challenge_type === "weekly_workouts" && detail.status === "upcoming")) && <form onSubmit={saveEntry} className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
-            <h3 className="text-xl font-bold">{editingEntry ? "Edit activity" : detail.challenge_type === "weekly_workouts" ? "Log workout" : "Log activity"}</h3>
+            <h3 className="text-xl font-bold">{editingEntry ? detail.challenge_type === "cumulative_steps" ? "Edit daily steps" : "Edit activity" : detail.challenge_type === "cumulative_steps" ? "Log daily steps" : detail.challenge_type === "weekly_workouts" ? "Log workout" : "Log activity"}</h3>
             <div className="grid gap-3 sm:grid-cols-3">
-              <label>Date<input className={inputClass} type="date" min={detail.start_date} max={detail.challenge_type === "weekly_workouts" && detail.today < detail.deadline ? detail.today : detail.deadline} value={entryDate} onChange={(e) => setEntryDate(e.target.value)} required /></label>
+              <label>Date<input className={inputClass} type="date" min={detail.start_date} max={detail.challenge_type !== "cumulative_distance" && detail.today < detail.deadline ? detail.today : detail.deadline} value={entryDate} onChange={(e) => setEntryDate(e.target.value)} required /></label>
               {detail.challenge_type === "cumulative_distance" && <label>Distance (miles)<input className={inputClass} type="number" min="0.01" step="0.01" value={distance} onChange={(e) => setDistance(e.target.value)} required /></label>}
-              <fieldset className="sm:col-span-3"><legend>Duration (optional)</legend><div className="grid grid-cols-3 gap-2">
+              {detail.challenge_type === "cumulative_steps" && <label>Steps for this day<input className={inputClass} type="number" min="0" max="2147483647" step="1" value={stepCount} onChange={(e) => setStepCount(e.target.value)} required /></label>}
+              {detail.challenge_type !== "cumulative_steps" && <fieldset className="sm:col-span-3"><legend>Duration (optional)</legend><div className="grid grid-cols-3 gap-2">
                 <label>Hours<input className={inputClass} type="number" min="0" max="240" step="1" value={durationHours} onChange={(e) => setDurationHours(e.target.value)} /></label>
                 <label>Minutes<input className={inputClass} type="number" min="0" max="59" step="1" value={durationMinutes} onChange={(e) => setDurationMinutes(e.target.value)} /></label>
                 <label>Seconds<input className={inputClass} type="number" min="0" max="59" step="1" value={durationRemainingSeconds} onChange={(e) => setDurationRemainingSeconds(e.target.value)} /></label>
-              </div></fieldset>
+              </div></fieldset>}
             </div>
             {detail.challenge_type === "weekly_workouts" && <label className="block">Workout details (optional)<textarea className={inputClass} value={workoutDetails} onChange={(e) => setWorkoutDetails(e.target.value)} maxLength={4000} /></label>}
             <label className="block">Notes (optional)<textarea className={inputClass} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={4000} /></label>
             <label className="block">Photos (optional)<input className="block w-full" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple onChange={(e) => setFiles(Array.from(e.target.files || []))} /></label>
             {editingEntry && <div className="flex flex-wrap gap-2">{feed.find((entry) => entry.id === editingEntry)?.photos.map((photo) => <button key={photo.id} type="button" className="text-sm text-red-700" onClick={() => removePhoto(editingEntry, photo.id)}>Remove photo</button>)}</div>}
-            <div className="flex gap-3"><button className={buttonClass} disabled={busy}>Save {detail.challenge_type === "weekly_workouts" ? "workout" : "activity"}</button>{editingEntry && <button type="button" onClick={() => editActivity()}>Cancel edit</button>}</div>
+            <div className="flex gap-3"><button className={buttonClass} disabled={busy}>Save {detail.challenge_type === "cumulative_steps" ? "steps" : detail.challenge_type === "weekly_workouts" ? "workout" : "activity"}</button>{editingEntry && <button type="button" onClick={() => editActivity()}>Cancel edit</button>}</div>
           </form>}
-          <section><h3 className="mb-3 text-xl font-bold">Activity history</h3><div className="space-y-3">{feed.map((entry) => <article key={entry.id} className="rounded-xl border bg-white p-4 shadow-sm">
+          <section><h3 className="mb-3 text-xl font-bold">{detail.challenge_type === "cumulative_steps" ? "Daily steps history" : "Activity history"}</h3><div className="space-y-3">{feed.map((entry) => <article key={entry.id} className="rounded-xl border bg-white p-4 shadow-sm">
             <div className="flex flex-wrap justify-between gap-2"><strong>{label(entry.display_name, entry.email)}</strong><span className="text-slate-600">{entry.activity_date}</span></div>
-            <p className="mt-1 font-semibold">{entry.distance_miles != null ? `${miles(entry.distance_miles)} miles` : "Workout"}{entry.duration_seconds != null ? ` · Duration ${formatDuration(entry.duration_seconds)}` : ""}{formatPace(entry.duration_seconds, entry.distance_miles) ? ` · Pace ${formatPace(entry.duration_seconds, entry.distance_miles)}` : ""}</p>
+            <p className="mt-1 font-semibold">{entry.step_count != null ? `${steps(entry.step_count)} steps` : entry.distance_miles != null ? `${miles(entry.distance_miles)} miles` : "Workout"}{entry.duration_seconds != null ? ` · Duration ${formatDuration(entry.duration_seconds)}` : ""}{formatPace(entry.duration_seconds, entry.distance_miles) ? ` · Pace ${formatPace(entry.duration_seconds, entry.distance_miles)}` : ""}</p>
             {entry.workout_details && <p className="mt-2 whitespace-pre-wrap">{entry.workout_details}</p>}
             {entry.notes && <p className="mt-2 whitespace-pre-wrap">{entry.notes}</p>}
             <PhotoGallery photos={entry.photos} />

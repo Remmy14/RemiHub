@@ -7,17 +7,24 @@ export type Participant = {
   current_week?: WeeklyResult | null; weekly_results?: WeeklyResult[];
   successful_weeks?: number; completed_weeks?: number; success_percentage?: number;
   current_success_streak?: number; longest_success_streak?: number; total_workouts?: number;
+  total_steps?: number; rank?: number; daily_average_steps?: number; steps_behind_leader?: number;
+  recorded_days?: number; zero_step_days?: number; unreported_elapsed_days?: number;
+  goal_percent_complete?: number | null; steps_to_goal?: number | null; goal_reached_on?: string | null;
 };
+export type StepsResult = { status: "pending" | "decided" | "no_winner";
+  winner_ids: string[]; winning_date: string | null; leading_steps: number };
 export type WeeklyResult = {
   week_start: string; week_end: string; eligible_start: string; eligible_end: string;
   required_workouts: number; workout_count: number; percent_complete: number; successful: boolean;
 };
 export type Challenge = {
-  id: string; name: string; description: string | null; challenge_type: "cumulative_distance" | "weekly_workouts" | "percentage_weight_loss";
+  id: string; name: string; description: string | null; challenge_type: "cumulative_distance" | "weekly_workouts" | "percentage_weight_loss" | "cumulative_steps";
   activity: string | null; activity_description: string | null;
   start_date: string; deadline: string; target_distance_miles: number | null;
   required_workouts_per_week: number | null;
   weekly_checkin_day: number | null; target_weight_loss_percent: number | null;
+  competition_mode: "most_steps" | "first_to_goal" | null; target_steps: number | null;
+  competition_result?: StepsResult;
   rankings?: WeightRanking[];
   status: "active" | "upcoming" | "completed"; today: string; participants?: Participant[];
 };
@@ -32,6 +39,7 @@ export type WeightRanking = { user_id: string; display_name: string; percentage_
 export type Entry = {
   id: string; user_id: string; display_name: string | null; email: string;
   activity_date: string; distance_miles: number | null; workout_details: string | null; duration_seconds: number | null;
+  step_count: number | null;
   notes: string | null; photos: Photo[];
 };
 type Envelope<T> = { success: true; data: T };

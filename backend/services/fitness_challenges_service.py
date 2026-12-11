@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from psycopg2.extras import RealDictCursor
+from psycopg2.errors import UniqueViolation
 
 from backend.database.database import get_db_conn, put_db_conn
 from backend.services.fitness_service import current_fitness_date
@@ -47,7 +48,7 @@ def _one(cur, sql, params, message="Challenge not found"):
 
 def _public_challenge(row):
     result = dict(row)
-    if result["challenge_type"] in ("weekly_workouts", "percentage_weight_loss"):
+    if result["challenge_type"] in ("weekly_workouts", "percentage_weight_loss", "cumulative_steps"):
         result["activity"] = None
         result["target_distance_miles"] = None
     return result
@@ -55,7 +56,7 @@ def _public_challenge(row):
 
 def _public_entry(row, challenge_type):
     result = dict(row)
-    if challenge_type == "weekly_workouts":
+    if challenge_type in ("weekly_workouts", "cumulative_steps"):
         result["distance_miles"] = None
     return result
 
@@ -95,13 +96,15 @@ def create(values, participants):
         row = _one(cur, """
             INSERT INTO public.fitness_challenges
                 (name, description, challenge_type, activity, activity_description, start_date, deadline,
-                 target_distance_miles, required_workouts_per_week, weekly_checkin_day, target_weight_loss_percent)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *
+                 target_distance_miles, required_workouts_per_week, weekly_checkin_day, target_weight_loss_percent,
+                 competition_mode, target_steps)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *
             """, (values["name"], values.get("description"), values["challenge_type"],
-                  "Workout" if values["challenge_type"] == "weekly_workouts" else "Weight check-in" if values["challenge_type"] == "percentage_weight_loss" else values["activity"],
+                  "Workout" if values["challenge_type"] == "weekly_workouts" else "Weight check-in" if values["challenge_type"] == "percentage_weight_loss" else "Steps" if values["challenge_type"] == "cumulative_steps" else values["activity"],
                   values.get("activity_description"), values["start_date"], values["deadline"],
                   Decimal("1") if values["challenge_type"] != "cumulative_distance" else values["target_distance_miles"],
-                  values.get("required_workouts_per_week"), values.get("weekly_checkin_day"), values.get("target_weight_loss_percent")))
+                  values.get("required_workouts_per_week"), values.get("weekly_checkin_day"), values.get("target_weight_loss_percent"),
+                  values.get("competition_mode"), values.get("target_steps")))
         cur.executemany("INSERT INTO public.fitness_challenge_memberships(challenge_id,user_id) VALUES (%s,%s)",
                         [(row["id"], member) for member in ids])
     return _public_challenge(row)
@@ -114,12 +117,17 @@ def update(challenge_id, values):
         if any(merged[key] is None for key in ("name", "start_date", "deadline")):
             raise Conflict("Required challenge fields cannot be cleared")
         if original["challenge_type"] == "cumulative_distance":
-            if merged["activity"] is None or merged["target_distance_miles"] is None or merged["required_workouts_per_week"] is not None or merged["activity_description"] is not None or merged.get("weekly_checkin_day") is not None or merged.get("target_weight_loss_percent") is not None:
+            if merged["activity"] is None or merged["target_distance_miles"] is None or merged["required_workouts_per_week"] is not None or merged["activity_description"] is not None or merged.get("weekly_checkin_day") is not None or merged.get("target_weight_loss_percent") is not None or merged.get("competition_mode") is not None or merged.get("target_steps") is not None:
                 raise Conflict("Invalid distance challenge configuration")
-        elif original["challenge_type"] == "weekly_workouts" and (merged["required_workouts_per_week"] is None or "activity" in values or "target_distance_miles" in values or "weekly_checkin_day" in values or "target_weight_loss_percent" in values):
+        elif original["challenge_type"] == "weekly_workouts" and (merged["required_workouts_per_week"] is None or "activity" in values or "target_distance_miles" in values or "weekly_checkin_day" in values or "target_weight_loss_percent" in values or "competition_mode" in values or "target_steps" in values):
             raise Conflict("Invalid weekly workout configuration")
-        elif original["challenge_type"] == "percentage_weight_loss" and (merged.get("weekly_checkin_day") is None or any(key in values for key in ("activity", "activity_description", "target_distance_miles", "required_workouts_per_week"))):
+        elif original["challenge_type"] == "percentage_weight_loss" and (merged.get("weekly_checkin_day") is None or any(key in values for key in ("activity", "activity_description", "target_distance_miles", "required_workouts_per_week", "competition_mode", "target_steps"))):
             raise Conflict("Invalid weight challenge configuration")
+        elif original["challenge_type"] == "cumulative_steps" and (
+            merged.get("competition_mode") is None or
+            (merged["competition_mode"] == "first_to_goal" and merged.get("target_steps") is None) or
+            any(key in values for key in ("activity", "activity_description", "target_distance_miles", "required_workouts_per_week", "weekly_checkin_day", "target_weight_loss_percent"))):
+            raise Conflict("Invalid steps challenge configuration")
         if merged["deadline"] < merged["start_date"]:
             raise Conflict("Deadline must be on or after start date")
         if "start_date" in values or "deadline" in values:
@@ -186,17 +194,24 @@ def list_challenges(user_id, admin=False):
             members = cur.fetchall()
             member_keys = {(str(member["challenge_id"]), str(member["user_id"])) for member in members}
             counts = _weekly_counts_for_challenges(cur, [row["id"] for row in rows if row["challenge_type"] == "weekly_workouts"])
+            step_entries = _step_entries(cur, [row["id"] for row in rows if row["challenge_type"] == "cumulative_steps"])
+            step_members = {}
             for member in members:
                 challenge = by_id[member["challenge_id"]]
                 if challenge["challenge_type"] == "percentage_weight_loss":
                     if admin or str(member["user_id"]) == str(user_id):
                         challenge["participants"].append({key: member[key] for key in ("user_id", "display_name", "email")})
+                elif challenge["challenge_type"] == "cumulative_steps":
+                    step_members.setdefault(challenge["id"], []).append(member)
                 else:
                     challenge["participants"].append(_progress(member, challenge, today) if challenge["challenge_type"] == "cumulative_distance" else _weekly_progress(member, challenge, today, counts.get((challenge["id"], member["user_id"]), {}), False))
             for challenge in rows:
                 if challenge["challenge_type"] == "percentage_weight_loss":
                     challenge["rankings"] = (weight.rankings(cur, challenge)
                         if (str(challenge["id"]), str(user_id)) in member_keys else [])
+                elif challenge["challenge_type"] == "cumulative_steps":
+                    challenge["participants"], challenge["competition_result"] = _steps_standings(
+                        challenge, step_members.get(challenge["id"], []), step_entries, today)
         return [_public_challenge(row) for row in rows]
 
 
@@ -211,6 +226,78 @@ def _progress(record, challenge, today):
                average_daily_miles_needed=(round(remaining / days, 2) if days else
                                            Decimal("0") if remaining == 0 else None))
     return row
+
+
+def _step_entries(cur, challenge_ids):
+    if not challenge_ids:
+        return {}
+    cur.execute("""SELECT challenge_id,user_id,activity_date,step_count
+        FROM public.fitness_challenge_entries
+        WHERE challenge_id=ANY(%s::uuid[]) AND step_count IS NOT NULL
+        ORDER BY activity_date,id""", ([str(value) for value in challenge_ids],))
+    entries = {}
+    for row in cur.fetchall():
+        entries.setdefault((row["challenge_id"], row["user_id"]), []).append(row)
+    return entries
+
+
+def _step_write(cur, sql, params):
+    try:
+        return _one(cur, sql, params)
+    except UniqueViolation as exc:
+        if exc.diag.constraint_name == "fitness_challenge_entries_steps_day_unique":
+            raise Conflict("A steps entry already exists for this participant and date") from exc
+        raise
+
+
+def _steps_standings(challenge, members, entries, today):
+    """Return current standings; history corrections are reflected on every read."""
+    start, end = challenge["start_date"], challenge["deadline"]
+    elapsed = max(0, (min(today, end) - start).days + 1)
+    goal = challenge["target_steps"]
+    participants = []
+    for member in members:
+        row = {key: value for key, value in dict(member).items()
+               if key not in ("challenge_id", "total_distance_miles")}
+        daily = entries.get((challenge["id"], member["user_id"]), [])
+        total = sum(int(entry["step_count"]) for entry in daily)
+        reached_on = None
+        running = 0
+        if goal is not None:
+            for entry in daily:
+                running += int(entry["step_count"])
+                if running >= goal:
+                    reached_on = entry["activity_date"]
+                    break
+        row.update(total_steps=total, recorded_days=len(daily),
+                   zero_step_days=sum(entry["step_count"] == 0 for entry in daily),
+                   unreported_elapsed_days=max(0, elapsed - sum(entry["activity_date"] <= min(today, end) for entry in daily)),
+                   daily_average_steps=round(total / elapsed) if elapsed else 0,
+                   goal_percent_complete=min(100, round(total * 100 / goal, 1)) if goal is not None else None,
+                   steps_to_goal=max(0, goal - total) if goal is not None else None,
+                   goal_reached_on=reached_on)
+        participants.append(row)
+    participants.sort(key=lambda row: (-row["total_steps"], (row["display_name"] or row["email"]).lower(), str(row["user_id"])))
+    leader = participants[0]["total_steps"] if participants else 0
+    previous_total = None
+    previous_rank = 0
+    for position, row in enumerate(participants, 1):
+        if row["total_steps"] != previous_total:
+            previous_rank = position
+            previous_total = row["total_steps"]
+        row["rank"] = previous_rank
+        row["steps_behind_leader"] = leader - row["total_steps"]
+    if challenge["competition_mode"] == "first_to_goal":
+        dates = [row["goal_reached_on"] for row in participants if row["goal_reached_on"] is not None]
+        winning_date = min(dates) if dates else None
+        winners = [row["user_id"] for row in participants if winning_date is not None and row["goal_reached_on"] == winning_date]
+    else:
+        winning_date = None
+        winners = ([row["user_id"] for row in participants if row["total_steps"] == leader]
+                   if today > end and participants else [])
+    status = "decided" if winners else "no_winner" if today > end else "pending"
+    return participants, {"status": status, "winner_ids": winners,
+                          "winning_date": winning_date, "leading_steps": leader}
 
 
 def _weekly_counts_for_challenges(cur, challenge_ids):
@@ -281,6 +368,9 @@ def detail(challenge_id, user_id, admin=False):
                 for record in members if admin or str(record["user_id"]) == str(user_id)]
             challenge["rankings"] = (weight.rankings(cur, challenge)
                 if any(str(record["user_id"]) == str(user_id) for record in members) else [])
+        elif challenge["challenge_type"] == "cumulative_steps":
+            challenge["participants"], challenge["competition_result"] = _steps_standings(
+                challenge, members, _step_entries(cur, [challenge["id"]]), today)
         else:
             challenge["participants"] = [
                 _progress(record, challenge, today) if challenge["challenge_type"] == "cumulative_distance"
@@ -323,14 +413,20 @@ def create_entry(challenge_id, user_id, values):
         if challenge["challenge_type"] == "weekly_workouts":
             if values["activity_date"] > current_fitness_date():
                 raise Conflict("Workout date cannot be in the future")
-            if values.get("distance_miles") is not None:
+            if values.get("distance_miles") is not None or values.get("step_count") is not None:
                 raise Conflict("Weekly workouts do not have distance")
-        elif values.get("distance_miles") is None or values.get("workout_details") is not None:
+        elif challenge["challenge_type"] == "cumulative_steps":
+            if (values.get("step_count") is None or values.get("distance_miles") is not None
+                    or values.get("workout_details") is not None or values.get("duration_seconds") is not None):
+                raise Conflict("Steps entries require a step count and optional notes only")
+            if values["activity_date"] > current_fitness_date():
+                raise Conflict("Steps date cannot be in the future")
+        elif values.get("distance_miles") is None or values.get("workout_details") is not None or values.get("step_count") is not None:
             raise Conflict("Distance activities require distance and do not have workout details")
-        return _public_entry(_one(cur, """INSERT INTO public.fitness_challenge_entries
-            (challenge_id,user_id,activity_date,distance_miles,workout_details,duration_seconds,notes)
-            VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
-            (challenge_id,user_id,values["activity_date"],Decimal("0") if challenge["challenge_type"] == "weekly_workouts" else values["distance_miles"],values.get("workout_details"),values.get("duration_seconds"),values.get("notes"))), challenge["challenge_type"])
+        return _public_entry(_step_write(cur, """INSERT INTO public.fitness_challenge_entries
+            (challenge_id,user_id,activity_date,distance_miles,workout_details,duration_seconds,notes,step_count)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+            (challenge_id,user_id,values["activity_date"],Decimal("0") if challenge["challenge_type"] in ("weekly_workouts", "cumulative_steps") else values["distance_miles"],values.get("workout_details"),values.get("duration_seconds"),values.get("notes"),values.get("step_count"))), challenge["challenge_type"])
 
 
 def update_entry(challenge_id, entry_id, user_id, values):
@@ -345,9 +441,14 @@ def update_entry(challenge_id, entry_id, user_id, values):
         if challenge["challenge_type"] == "weekly_workouts":
             if merged["activity_date"] > current_fitness_date():
                 raise Conflict("Workout date cannot be in the future")
-            if "distance_miles" in values:
+            if "distance_miles" in values or "step_count" in values:
                 raise Conflict("Weekly workouts do not have distance")
-        elif merged["distance_miles"] is None or merged["workout_details"] is not None:
+        elif challenge["challenge_type"] == "cumulative_steps":
+            if (merged["step_count"] is None or any(key in values for key in ("distance_miles", "workout_details", "duration_seconds"))):
+                raise Conflict("Steps entries require a step count and optional notes only")
+            if merged["activity_date"] > current_fitness_date():
+                raise Conflict("Steps date cannot be in the future")
+        elif merged["distance_miles"] is None or merged["workout_details"] is not None or "step_count" in values:
             raise Conflict("Distance activities require distance and do not have workout details")
         if "activity_date" in values and not challenge["start_date"] <= values["activity_date"] <= challenge["deadline"]:
             raise Conflict("Activity date must be within challenge dates")
@@ -355,7 +456,7 @@ def update_entry(challenge_id, entry_id, user_id, values):
             return _public_entry(entry, challenge["challenge_type"])
         columns = list(values)
         assignments = ", ".join(f"{column}=%s" for column in columns)
-        return _public_entry(_one(cur, f"UPDATE public.fitness_challenge_entries SET {assignments},updated_at=now() WHERE id=%s RETURNING *",
+        return _public_entry(_step_write(cur, f"UPDATE public.fitness_challenge_entries SET {assignments},updated_at=now() WHERE id=%s RETURNING *",
                     [values[column] for column in columns] + [entry_id]), challenge["challenge_type"])
 
 

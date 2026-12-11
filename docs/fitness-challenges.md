@@ -1,4 +1,4 @@
-# Fitness Challenges: distance and weekly workouts
+# Fitness Challenges: distance, weekly workouts, weight, and steps
 
 This module is independent of Fitness workout data and Android. Its private API
 prefix is `/fitness-challenges`. The module key is `fitness_challenges`.
@@ -161,3 +161,55 @@ constraints fail transactionally while weekly challenges or zero-mile entries
 exist. Removing that data or its private photos
 requires a separately approved verified backup and recovery plan. No Android
 release is involved.
+
+## Cumulative steps challenges
+
+The fourth type is `cumulative_steps`. Administrators set the standard name,
+description, inclusive start and deadline dates, and participants.
+`competition_mode` is `most_steps` or `first_to_goal`. `target_steps` is an
+optional positive whole number for most steps and required for first to goal.
+The maximum goal and daily entry is 2,147,483,647 steps. Legacy challenge
+columns use internal `Steps` and `1` sentinels; the API exposes null `activity`
+and `target_distance_miles` for this type.
+
+Participants use the shared `/fitness-challenges/{id}/entries` endpoints with
+`activity_date`, `step_count`, and optional `notes`. Step count is a whole number
+from zero through 2,147,483,647. Shared activity photo endpoints retain their
+membership, ownership, and private-media rules. Steps entries expose null
+`distance_miles`. Dates use the configured Fitness local timezone, must be
+within the inclusive challenge window, and cannot be in the future. A partial
+unique database index enforces one entry per participant per local date.
+Historical entries, including the final day after the deadline, remain editable
+and deletable after completion or goal achievement. A recorded zero is an
+entry; an unreported day has no entry.
+
+List and detail responses order participants by descending `total_steps`, with
+tied `rank` values. Participants also expose `daily_average_steps`,
+`steps_behind_leader`, `recorded_days`, `zero_step_days`, and
+`unreported_elapsed_days`. Daily average divides cumulative steps by inclusive
+eligible challenge days from start through `min(today, deadline)` and rounds
+to a whole step; it is zero before start. Unreported days contribute zero to
+the average. Optional goal fields are `goal_percent_complete` (capped at 100),
+`steps_to_goal`, and `goal_reached_on`; they are null without a goal.
+
+`competition_result` has `status` (`pending`, `decided`, or `no_winner`),
+`winner_ids`, `winning_date`, and `leading_steps`. Most steps is decided after
+the deadline by the highest cumulative total; equal totals tie. First to goal
+uses the earliest recorded activity date on which each participant's
+chronological cumulative sum reaches the target. Everyone reaching it on the
+earliest such date ties, regardless of submission time. If no one reaches it,
+the result becomes `no_winner` after the deadline. Historical corrections
+recompute standings and results, including a previously decided winner. If
+every participant finishes with zero, most steps reports a tie.
+
+Migration `0046_fitness_steps_challenges` is additive. RemiHub applies it in
+QA before deploying backend and portal and tests all four challenge types,
+authorization, photos, and responsive layouts. Older Android clients use an
+unknown-type fallback that can misdisplay Steps as weight or workouts. Do not
+represent Steps as another type. Avoid creating or exposing Steps challenges
+until a compatible Android client or approved client-aware API strategy exists;
+Android changes are outside this card. Application rollback can retain the
+schema, but older backend code cannot interpret Steps records. Prefer a
+reviewed forward fix. The down migration fails transactionally if Steps
+challenges exist; data removal requires separate approval and verified
+database and private-media backups.
