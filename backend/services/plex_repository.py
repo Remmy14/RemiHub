@@ -49,6 +49,10 @@ class StoredSubmission:
     completed_at: datetime | None
     jd2_removed_at: datetime | None
     archive_media_paths: frozenset[Path] | None = None
+    processing_phase: str = "awaiting_processing"
+    processing_file: str | None = None
+    processing_error: str | None = None
+    processing_updated_at: datetime | None = None
 
 
 SUBMISSION_COLUMNS = """
@@ -56,7 +60,8 @@ SUBMISSION_COLUMNS = """
     jd2_job_id, submission_outcome, submission_message,
     known_download_ids, contains_archives,
     created_at, completed_at, jd2_removed_at,
-    archive_media_paths
+    archive_media_paths, processing_phase, processing_file,
+    processing_error, processing_updated_at
 """
 
 
@@ -79,6 +84,10 @@ def _submission_from_row(row) -> StoredSubmission:
             if row[12] is not None
             else None
         ),
+        processing_phase=row[13],
+        processing_file=row[14],
+        processing_error=row[15],
+        processing_updated_at=row[16],
     )
 
 
@@ -132,7 +141,35 @@ def placement_owner(
     raise RepositoryError("Source is outside configured staging")
 
 
+def _display_filename(filename: str) -> str:
+    """Keep a POSIX basename readable without embedding control characters."""
+    return "".join(
+        char if char.isprintable() else " "
+        for char in Path(filename).name
+    )[:255]
+
+
 class PlexRepository:
+
+    def record_processing(self, submission_id, phase, *, filename=None, error=None):
+        """Persist only an allowlisted phase and display-safe text."""
+        if phase not in {"awaiting_processing", "processing", "finalizing", "error"}:
+            raise RepositoryError("Invalid processing phase")
+        if filename is not None:
+            # POSIX filenames may contain backslashes and control characters.
+            # Normalize presentation without imposing placement restrictions.
+            filename = _display_filename(filename)
+        if error is not None and (not isinstance(error, str) or len(error) > 240):
+            raise RepositoryError("Invalid processing error")
+        with self._transaction() as cursor:
+            cursor.execute("""
+                UPDATE public.plex_v2_submissions
+                SET processing_phase = %s, processing_file = %s,
+                    processing_error = %s, processing_updated_at = CURRENT_TIMESTAMP
+                WHERE id = %s AND completed_at IS NULL
+                  AND submission_outcome = 'succeeded'
+            """, (phase, filename, error, str(submission_id)))
+
 
     def __init__(
         self,
@@ -1147,6 +1184,28 @@ class PlexRepository:
                 (str(submission_id),),
             )
 
+            return cursor.fetchone()[0]
+
+    def monitor_placement_summaries(self, submission_ids):
+        """Read counts and latest actual placement time for one visible page."""
+        if not submission_ids:
+            return {}
+        with self._transaction() as cursor:
+            cursor.execute("""
+                SELECT submission_id, count(*), max(recorded_at)
+                FROM public.plex_v2_placements
+                WHERE submission_id = ANY(%s::uuid[])
+                GROUP BY submission_id
+            """, ([str(sid) for sid in submission_ids],))
+            rows = cursor.fetchall()
+        return {UUID(str(sid)): (count, latest) for sid, count, latest in rows}
+
+    def latest_submission_placement(self, submission_id):
+        with self._transaction() as cursor:
+            cursor.execute("""
+                SELECT max(recorded_at) FROM public.plex_v2_placements
+                WHERE submission_id = %s
+            """, (str(submission_id),))
             return cursor.fetchone()[0]
 
     def list_monitor_history(

@@ -191,12 +191,14 @@ class MediaProcessor:
         record_placement: Callable,
         prior_placement: Callable | None = None,
         destination_owner: Callable | None = None,
+        on_file_start: Callable | None = None,
         stability_seconds: float = 30.0,
     ):
         self.paths = paths
         self.record_placement = record_placement
         self.prior_placement = prior_placement or (lambda source: None)
         self.destination_owner = destination_owner or (lambda sid, destination, source: None)
+        self.on_file_start = on_file_start or (lambda sid, source: None)
         self.stability_seconds = stability_seconds
         self._lock = threading.Lock()
         self._observations: dict[
@@ -367,6 +369,14 @@ class MediaProcessor:
                         )
                     )
                     continue
+
+                if submission_id is not None:
+                    try:
+                        self.on_file_start(submission_id, source)
+                    except Exception:
+                        # Dashboard progress is best effort; publication and
+                        # its placement receipt must remain independent.
+                        pass
 
                 destination = _prepare_destination(
                     self.paths, library, source,

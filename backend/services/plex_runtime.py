@@ -50,6 +50,32 @@ class RuntimeReport:
     issues: tuple[RuntimeIssue, ...] = ()
 
 
+def _completion_error_message(exc: CompletionBlocked, scan_result) -> str | None:
+    """Classify known waits; never expose raw completion diagnostics."""
+    reason = str(exc)
+    if reason in {
+        "Terminal JD2 evidence unavailable",
+        "Archive extraction has not finished",
+        "Staging cleanup not complete",
+    }:
+        return None
+    if reason == "Expected media has no database placement":
+        if any(item.state == "waiting" for item in scan_result.items):
+            return None
+        return "Expected media is missing or has no placement record; review staging."
+    if reason == "Submission staging directory still exists":
+        if any(item.state == "unknown" for item in scan_result.items):
+            return "Unrecognized staging files prevent finalization; review the submission."
+        return None
+    if reason == "No expected media":
+        return "Download finished without supported media files; review the submission."
+    if reason in {"No extracted media found", "No distinct extracted media found"}:
+        return "Archive finished without extracted media; review the submission."
+    if reason == "Unknown file requires reconciliation":
+        return "Download contains an unsupported file; review the submission."
+    return "Finalization needs operator review; check worker logs."
+
+
 class PlexRuntime:
     """Coordinate processing independently of dashboard synchronization.
 
@@ -128,6 +154,12 @@ class PlexRuntime:
                     str(scope),
                     type(exc).__name__,
                 )
+            )
+
+        def processing_error(sid, message, *, filename=None):
+            # Fixed messages must not carry filesystem paths or JD2 data.
+            self.repository.record_processing(
+                sid, "error", filename=filename, error=message,
             )
 
         try:
@@ -264,6 +296,7 @@ class PlexRuntime:
                             "EvidenceUnavailable",
                         )
                     )
+                    processing_error(sid, "JDownloader evidence is unavailable; processing will retry.")
                     continue
 
                 if not submission.known_download_ids.issubset(
@@ -322,6 +355,13 @@ class PlexRuntime:
 
                 if submission.contains_archives:
                     if not terminal_archive(snapshot):
+                        if (snapshot.evidence.all_downloads_complete
+                                and snapshot.evidence.extraction_active is False
+                                and any(link.get("extractionStatus") in {"ERROR", "FAILED"}
+                                        for link in snapshot.links)):
+                            processing_error(sid, "Archive extraction did not succeed; review the JD2 job.")
+                        else:
+                            self.repository.record_processing(sid, "awaiting_processing")
                         continue
 
                     self.guard_storage()
@@ -359,6 +399,19 @@ class PlexRuntime:
                         )
                     )
 
+                if result.errors:
+                    detail = result.errors[0].detail
+                    if "Multiple staged files share" in detail or "already belongs" in detail:
+                        message = "Media files conflict at the library destination; review filenames."
+                    elif "Recorded destination changed" in detail or "Previously placed destination" in detail:
+                        message = "A previously placed destination changed; review the library file."
+                    elif "Checksum mismatch" in detail or "Source changed" in detail:
+                        message = "Media changed during placement; retry or review the source file."
+                    else:
+                        message = "Media placement failed; review worker logs and the current file."
+                    processing_error(sid, message, filename=result.errors[0].source.name)
+                    continue
+
                 if (
                     self.completion_enabled
                     and snapshot.evidence.all_downloads_complete
@@ -366,21 +419,32 @@ class PlexRuntime:
                     and snapshot.evidence.extraction_active is False
                 ):
                     try:
+                        self.repository.record_processing(sid, "finalizing")
                         completed = self._complete(
                             submission,
                             snapshot,
                         )
 
                         submissions_completed += int(completed)
+                        if not completed:
+                            self.repository.record_processing(sid, "awaiting_processing")
 
-                    except CompletionBlocked:
-                        # Missing media or unfinished cleanup is
-                        # an ordinary nonterminal state.
-                        pass
+                    except CompletionBlocked as exc:
+                        message = _completion_error_message(exc, result)
+                        if message is None:
+                            self.repository.record_processing(sid, "awaiting_processing")
+                        else:
+                            processing_error(sid, message)
+                else:
+                    self.repository.record_processing(sid, "awaiting_processing")
 
             except Exception as exc:
                 self._previous.pop(sid, None)
                 issue("managed_processing", sid, exc)
+                try:
+                    processing_error(sid, "Media processing failed; review worker logs.")
+                except Exception as progress_exc:
+                    issue("processing_progress", sid, progress_exc)
 
         if self.reconcile_pending is not None:
             try:

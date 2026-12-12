@@ -1,7 +1,7 @@
 import unittest
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock
 from uuid import uuid4
@@ -60,6 +60,8 @@ class MonitorAPITests(unittest.TestCase):
         )
 
         self.repo.count_submission_placements.return_value = 1
+        self.repo.latest_submission_placement.return_value = None
+        self.repo.monitor_placement_summaries.return_value = {self.sid: (1, None)}
 
         self.observe = Mock()
         self.submit = Mock()
@@ -210,6 +212,32 @@ class MonitorAPITests(unittest.TestCase):
             result["data"][0]["state"],
             "downloading",
         )
+
+    def test_lightweight_list_reports_current_placement_and_processing(self):
+        placed_at = datetime(2026, 12, 12, 12, 34, 56, tzinfo=timezone.utc)
+        self.repo.monitor_placement_summaries.return_value = {self.sid: (25, placed_at)}
+        self.repo.list_monitor_submissions.return_value = (
+            replace(self.submission, processing_phase="processing",
+                    processing_file="Episode.25.mkv"),
+        )
+        result = self.api.list_submissions(include_live=False)["data"][0]
+        self.assertEqual(result["placed_files"], 25)
+        self.assertEqual(result["latest_placement_at"], placed_at.isoformat())
+        self.assertEqual(result["processing"]["current_file"], "Episode.25.mkv")
+        self.assertEqual(result["state"], "active")  # Existing Android contract.
+        self.repo.monitor_placement_summaries.assert_called_with([self.sid])
+        self.repo.count_submission_placements.assert_not_called()
+        self.observe.assert_not_called()
+
+    def test_interrupted_processing_is_marked_unconfirmed(self):
+        self.repo.get.return_value = replace(
+            self.submission, processing_phase="processing",
+            processing_file="Long.Movie.mkv",
+            processing_updated_at=datetime.now(timezone.utc) - timedelta(minutes=11),
+        )
+        result = self.api.get_submission(self.sid)
+        self.assertTrue(result["processing"]["stale"])
+        self.assertEqual(result["state"], "downloading")
 
     def test_expanded_submission_includes_packages(self):
         result = self.api.get_submission(self.sid)

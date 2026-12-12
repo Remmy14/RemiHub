@@ -5,10 +5,11 @@ import subprocess
 import tempfile
 import unittest
 
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from backend.services.plex_jd2_evidence import JobSnapshot
@@ -21,6 +22,7 @@ from backend.services.plex_readiness import (
 from backend.services.plex_repository import (
     PlexRepository,
     RepositoryError,
+    _display_filename,
     placement_id,
     placement_owner,
 )
@@ -57,6 +59,23 @@ class RepositoryUnitTests(unittest.TestCase):
             Path("/test/Temp"),
             Path("/test"),
         )
+
+    def test_progress_display_accepts_posix_backslash_filename(self):
+        self.assertEqual(
+            _display_filename("Movie\\Part.2026.mkv"),
+            "Movie\\Part.2026.mkv",
+        )
+        self.assertEqual(
+            _display_filename("/staging/Movie\nPart.2026.mkv"),
+            "Movie Part.2026.mkv",
+        )
+        cursor = Mock()
+        repo = PlexRepository(self.paths)
+        with patch.object(repo, "_transaction", return_value=nullcontext(cursor)):
+            repo.record_processing(
+                uuid4(), "processing", filename="Movie\\Part.2026.mkv",
+            )
+        self.assertEqual(cursor.execute.call_args.args[1][1], "Movie\\Part.2026.mkv")
 
     def test_manual_placement_owner(self):
         self.assertEqual(
@@ -327,6 +346,7 @@ class RepositoryPostgresTests(unittest.TestCase):
         )
 
         cls.execute_sql((MIGRATIONS / "0040_plex_redesign.up.sql").read_text())
+        cls.execute_sql((MIGRATIONS / "0047_plex_processing_progress.up.sql").read_text())
 
     @classmethod
     def connect(cls):
@@ -549,6 +569,28 @@ class RepositoryPostgresTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_progress_and_placement_visible_before_submission_completes(self):
+        self.seed_accepted()
+        placement = self.managed_receipt()
+        self.repo.record_processing(
+            self.submission_id, "processing", filename="Example.2026.mkv",
+        )
+        self.assertTrue(self.repo.record_placement(placement))
+        stored = self.repo.get(self.submission_id)
+        self.assertIsNone(stored.completed_at)
+        self.assertEqual(stored.processing_phase, "processing")
+        self.assertEqual(stored.processing_file, "Example.2026.mkv")
+        self.assertEqual(
+            self.repo.monitor_placement_summaries([self.submission_id]),
+            {self.submission_id: (1, placement.placed_at)},
+        )
+        self.repo.record_processing(
+            self.submission_id, "error", error="Media placement failed; review worker logs.",
+        )
+        self.assertEqual(self.repo.get(self.submission_id).processing_phase, "error")
+        self.repo.record_processing(self.submission_id, "awaiting_processing")
+        self.assertIsNone(self.repo.get(self.submission_id).processing_error)
+
     def test_manual_receipt_requires_no_submission(self):
         receipt = make_receipt(
             Path("/test/Temp/Movies/Example.2026.mkv"),
@@ -665,6 +707,7 @@ class RepositoryPostgresTests(unittest.TestCase):
 
         finally:
             self.execute_sql((MIGRATIONS / "0040_plex_redesign.up.sql").read_text())
+            self.execute_sql((MIGRATIONS / "0047_plex_processing_progress.up.sql").read_text())
 
             self.execute_sql(
                 "DROP TABLE public.legacy_plex_fixture"

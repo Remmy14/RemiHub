@@ -190,6 +190,64 @@ class SimplifiedProcessorTests(unittest.TestCase):
         self.record = Mock()
         self.processor = MediaProcessor(self.paths, record_placement=self.record, stability_seconds=0)
 
+    def test_progress_callback_failure_does_not_block_valid_media(self):
+        sid = uuid4()
+        root = self.paths.submission_directory("Movies", sid)
+        root.mkdir()
+        source = root / "Movie.2026.mkv"
+        source.write_bytes(b"media")
+        evidence = SubmissionEvidence(
+            mode=SubmissionMode.DIRECT, discovery_complete=True,
+            completed_media=frozenset({source}),
+            all_downloads_complete=True, extraction_active=False,
+        )
+        progress = Mock(side_effect=RuntimeError("progress unavailable"))
+        processor = MediaProcessor(
+            self.paths, record_placement=self.record,
+            on_file_start=progress, stability_seconds=0,
+        )
+        processor.scan("Movies", submission_id=sid, evidence=evidence, now=1)
+        result = processor.scan("Movies", submission_id=sid, evidence=evidence, now=2)
+        self.assertEqual(len(result.placed), 1)
+        self.assertEqual(result.errors, ())
+        self.record.assert_called_once()
+        progress.assert_called_once_with(sid, source)
+
+    def test_large_submission_reports_each_file_before_cycle_finishes(self):
+        sid = uuid4()
+        root = self.paths.submission_directory("Movies", sid)
+        root.mkdir()
+        sources = []
+        for number in range(143):
+            source = root / f"Movie{number:03d}.2026.mkv"
+            source.write_bytes(b"media")
+            sources.append(source)
+        seen = []
+        started = []
+
+        def record(placement):
+            seen.append(placement)
+            if len(seen) == 25:
+                self.assertTrue(root.exists())
+                self.assertEqual(len(list(root.glob("*.mkv"))), 119)
+
+        processor = MediaProcessor(
+            self.paths, record_placement=record,
+            on_file_start=lambda submission_id, source: started.append((submission_id, source.name)),
+            stability_seconds=0,
+        )
+        evidence = SubmissionEvidence(
+            mode=SubmissionMode.DIRECT, discovery_complete=True,
+            completed_media=frozenset(sources),
+            all_downloads_complete=True, extraction_active=False,
+        )
+        processor.scan("Movies", submission_id=sid, evidence=evidence, now=1)
+        result = processor.scan("Movies", submission_id=sid, evidence=evidence, now=2)
+        self.assertEqual(len(result.placed), 143)
+        self.assertEqual(len(seen), 143)
+        self.assertEqual(len(started), 143)
+        self.assertEqual(started[24][0], sid)
+
     def test_one_bad_file_does_not_block_other_file(self):
         sid = uuid4()
         root = self.paths.submission_directory("Movies", sid)

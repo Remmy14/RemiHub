@@ -204,6 +204,9 @@ def build_runtime(state):
         record_placement=repository.record_placement,
         prior_placement=repository.prior_placement,
         destination_owner=repository.destination_owner,
+        on_file_start=lambda sid, source: repository.record_processing(
+            sid, "processing", filename=source.name,
+        ),
     )
 
     def update_library(section):

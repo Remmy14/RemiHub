@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import { plexV2Api } from "./api/plexV2Api";
@@ -7,6 +7,7 @@ import type {
   DownloadPackage,
   History,
   HistoryWindow,
+  LiveDownload,
   Page,
   Placement,
   PlexLibrary,
@@ -14,7 +15,8 @@ import type {
   Submission,
 } from "./api/plexV2Api";
 
-const POLL_MS = 30000;
+const POLL_MS = 5000;
+const JD2_POLL_MS = 30000;
 
 const HISTORY_WINDOW_KEY = "remihub.plex.completedWindow";
 
@@ -67,6 +69,11 @@ const statusStyle: Record<string, string> = {
   extraction_active: "bg-violet-50 text-violet-800 ring-violet-200",
   awaiting_extraction: "bg-violet-50 text-violet-800 ring-violet-200",
   awaiting_worker: "bg-indigo-50 text-indigo-800 ring-indigo-200",
+  awaiting_processing: "bg-indigo-50 text-indigo-800 ring-indigo-200",
+  processing: "bg-indigo-50 text-indigo-800 ring-indigo-200",
+  finalizing: "bg-violet-50 text-violet-800 ring-violet-200",
+  processing_error: "bg-red-50 text-red-800 ring-red-200",
+  processing_stale: "bg-amber-50 text-amber-900 ring-amber-200",
   evidence_unavailable: "bg-amber-50 text-amber-900 ring-amber-200",
   attention_required: "bg-amber-50 text-amber-900 ring-amber-200",
   completed: "bg-emerald-50 text-emerald-800 ring-emerald-200",
@@ -79,6 +86,11 @@ const labels: Record<string, string> = {
   extraction_active: "Extraction in progress",
   awaiting_extraction: "Awaiting extraction",
   awaiting_worker: "Awaiting media processor",
+  awaiting_processing: "Awaiting media processor",
+  processing: "Processing media",
+  finalizing: "Finalizing",
+  processing_error: "Processing error",
+  processing_stale: "Processing status unconfirmed",
   evidence_unavailable: "JD2 status unavailable",
   attention_required: "Attention required",
   completed: "Completed",
@@ -98,6 +110,29 @@ function dateText(value: string | null) {
   return Number.isFinite(date.getTime())
     ? date.toLocaleString()
     : "Unknown";
+}
+
+function placementTimeText(value: string | null) {
+  if (!value) return "Unknown";
+  const date = new Date(value);
+  return Number.isFinite(date.getTime())
+    ? date.toLocaleString(undefined, {
+        year: "numeric", month: "short", day: "numeric",
+        hour: "numeric", minute: "2-digit", second: "2-digit",
+      })
+    : "Unknown";
+}
+
+function displayStatus(item: Submission) {
+  if (item.completed_at) return "completed";
+  if (item.outcome !== "succeeded") return "attention_required";
+  const phase = item.processing?.phase;
+  if (phase === "error") return "processing_error";
+  if (item.processing?.stale && (phase === "processing" || phase === "finalizing"))
+    return "processing_stale";
+  if (phase === "processing" || phase === "finalizing") return phase;
+  const live = item.live?.state || item.state;
+  return live === "awaiting_worker" ? "awaiting_processing" : live;
 }
 
 function sizeText(value: number | null) {
@@ -262,7 +297,7 @@ function PlacementRow({ item }: { item: Placement }) {
       </div>
       <div className="text-xs text-slate-500">
         {item.library} · {sizeText(item.size_bytes)}
-        {" · "}{dateText(item.recorded_at)}
+        {" · Placed "}{placementTimeText(item.recorded_at)}
         {item.replaced_existing && " · Replaced previous copy"}
         {item.reused_existing && " · Existing publication recovered"}
       </div>
@@ -287,15 +322,15 @@ function SubmissionDetails({ item }: { item: Submission }) {
     setError(false);
 
     async function load() {
+      if (document.hidden) {
+        timer = setTimeout(load, POLL_MS);
+        return;
+      }
       try {
-        const [response, files] = await Promise.all([
-          plexV2Api.detail(item.id, controller.signal),
-          plexV2Api.placements(offset, item.id, controller.signal),
-        ]);
+        const files = await plexV2Api.placements(offset, item.id, controller.signal);
 
         if (controller.signal.aborted) return;
 
-        setDetail(response.data);
         setPlacements(files);
         setError(false);
       } catch {
@@ -308,11 +343,41 @@ function SubmissionDetails({ item }: { item: Submission }) {
 
     void load();
 
+    const onVisible = () => {
+      if (!document.hidden) {
+        clearTimeout(timer);
+        void load();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
     return () => {
       controller.abort();
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [item.id, offset]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      if (document.hidden) {
+        timer = setTimeout(load, JD2_POLL_MS);
+        return;
+      }
+      try {
+        const response = await plexV2Api.detail(item.id, controller.signal);
+        if (!controller.signal.aborted) setDetail(response.data);
+      } catch {
+        if (!controller.signal.aborted) setError(true);
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(load, JD2_POLL_MS);
+      }
+    }
+    void load();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [item.id]);
 
   return (
     <div className="mt-3 min-w-0 space-y-3 border-t border-slate-200 bg-slate-50/70 pt-3">
@@ -361,14 +426,13 @@ function SubmissionDetails({ item }: { item: Submission }) {
 function SubmissionCard({ item }: { item: Submission }) {
   const [expanded, setExpanded] = useState(false);
   const progress = item.live?.progress;
-  const status = item.live?.state && item.state === "active"
-    ? item.live.state : item.state;
+  const status = displayStatus(item);
   const statusLabel = labels[status] || "Status unavailable";
   const shownFiles = progress && progress.total_files > 0
     ? progress.total_files : item.known_download_files;
 
   return (
-    <article className={`${panel} min-w-0 overflow-hidden ${status === "attention_required" || status === "evidence_unavailable" ? "border-l-4 border-l-amber-400" : ""}`}>
+    <article className={`${panel} min-w-0 overflow-hidden ${status === "attention_required" || status === "evidence_unavailable" || status === "processing_error" ? "border-l-4 border-l-amber-400" : ""}`}>
       <button
         type="button"
         className="flex w-full min-w-0 flex-wrap items-start gap-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 sm:flex-nowrap"
@@ -396,6 +460,18 @@ function SubmissionCard({ item }: { item: Submission }) {
       </button>
 
       <div className="mt-2 space-y-2 pl-5">
+        {item.processing?.current_file && (status === "processing" || status === "processing_stale") && (
+          <p className="break-all text-xs text-indigo-800">{status === "processing_stale" ? "Last reported file" : "Processing"}: {safeText(item.processing.current_file)}</p>
+        )}
+        {item.processing?.error && status === "processing_error" && (
+          <p role="alert" className="text-xs text-red-800">{safeText(item.processing.error)}</p>
+        )}
+        {item.processing?.current_file && status === "processing_error" && (
+          <p className="break-all text-xs text-red-800">File: {safeText(item.processing.current_file)}</p>
+        )}
+        {item.latest_placement_at && (
+          <p className="text-xs text-slate-600">Last placed {placementTimeText(item.latest_placement_at)}</p>
+        )}
         {progress && !item.completed_at && <DownloadProgress progress={progress} />}
         {(status === "extraction_active" || status === "awaiting_extraction") && (
           <p className="text-xs font-medium text-violet-800">
@@ -759,29 +835,34 @@ export default function PlexMonitorV2() {
   const [error, setError] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [liveById, setLiveById] = useState<Record<string, LiveDownload | null>>({});
+  const previousActiveIds = useRef<{ offset: number; ids: Set<string> } | null>(null);
+  const [completedRefresh, setCompletedRefresh] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
 
     async function load() {
+      if (document.hidden) {
+        timer = setTimeout(load, POLL_MS);
+        return;
+      }
       try {
-        const [a, b, c] = await Promise.all([
-          plexV2Api.submissions("active", activeOffset, controller.signal),
+        const [a, b] = await Promise.all([
+          plexV2Api.submissions("active", activeOffset, controller.signal, "all", false),
           plexV2Api.submissions("attention", attentionOffset, controller.signal),
-          plexV2Api.submissions(
-            "completed",
-            completedOffset,
-            controller.signal,
-            historyWindow,
-          ),
         ]);
 
         if (controller.signal.aborted) return;
 
         setActive(a);
         setAttention(b);
-        setCompleted(c);
+        const ids = new Set(a.data.map(item => item.id));
+        if (previousActiveIds.current?.offset === activeOffset &&
+            [...previousActiveIds.current.ids].some(id => !ids.has(id)))
+          setCompletedRefresh(value => value + 1);
+        previousActiveIds.current = { offset: activeOffset, ids };
         setError(false);
         setLastUpdated(new Date().toISOString());
       } catch {
@@ -794,24 +875,64 @@ export default function PlexMonitorV2() {
 
     void load();
 
+    const onVisible = () => {
+      if (!document.hidden) {
+        clearTimeout(timer);
+        void load();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
     return () => {
       controller.abort();
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [
     activeOffset,
     attentionOffset,
-    completedOffset,
-    historyWindow,
     refresh,
   ]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      if (document.hidden) {
+        timer = setTimeout(load, JD2_POLL_MS);
+        return;
+      }
+      try {
+        const page = await plexV2Api.submissions("active", activeOffset, controller.signal);
+        if (!controller.signal.aborted) {
+          setLiveById(Object.fromEntries(page.data.map(item => [item.id, item.live])));
+        }
+      } catch {
+        // Lightweight placement polling remains available if JD2 is slow.
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(load, JD2_POLL_MS);
+      }
+    }
+    void load();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [activeOffset, refresh]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    if (historyWindow !== "none") {
+      void plexV2Api.submissions("completed", completedOffset, controller.signal, historyWindow)
+        .then(page => { if (!controller.signal.aborted) setCompleted(page); })
+        .catch(() => { if (!controller.signal.aborted) setError(true); });
+    }
+    return () => controller.abort();
+  }, [completedOffset, historyWindow, refresh, completedRefresh]);
 
   const activeReady = active?.offset === activeOffset;
   const attentionReady = attention?.offset === attentionOffset;
   const completedReady = completed?.offset === completedOffset;
 
-  const activeItems =
-    activeReady && active ? active.data : [];
+  const activeItems = activeReady && active
+    ? active.data.map(item => ({ ...item, live: liveById[item.id] ?? null })) : [];
 
   const attentionItems =
     attentionReady && attention ? attention.data : [];
@@ -820,16 +941,15 @@ export default function PlexMonitorV2() {
     completedReady && completed ? completed.data : [];
 
   const processing = activeItems.filter(
-    item => item.state === "awaiting_worker",
+    item => ["awaiting_processing", "processing", "finalizing", "processing_stale"].includes(displayStatus(item)),
   );
 
   const unavailable = activeItems.filter(
-    item => item.state === "evidence_unavailable",
+    item => ["evidence_unavailable", "processing_error"].includes(displayStatus(item)),
   );
 
   const downloading = activeItems.filter(
-    item => item.state !== "awaiting_worker" &&
-      item.state !== "evidence_unavailable",
+    item => !processing.includes(item) && !unavailable.includes(item),
   );
 
   const needsAttention = [...attentionItems, ...unavailable];

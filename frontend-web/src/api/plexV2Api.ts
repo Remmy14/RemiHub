@@ -41,6 +41,14 @@ export type LiveDownload = {
   packages?: DownloadPackage[];
 };
 
+export type ProcessingProgress = {
+  phase: "awaiting_processing" | "processing" | "finalizing" | "error";
+  current_file: string | null;
+  error: string | null;
+  updated_at: string | null;
+  stale: boolean;
+};
+
 export type Submission = {
   id: string;
   library: PlexLibrary;
@@ -53,6 +61,8 @@ export type Submission = {
   completed_at: string | null;
   jd2_removed_at: string | null;
   placed_files: number;
+  latest_placement_at?: string | null;
+  processing?: ProcessingProgress | null;
   known_download_files: number;
   expected_archive_media: number | null;
   live: LiveDownload | null;
@@ -100,12 +110,12 @@ export const plexV2Api = {
     offset = 0,
     signal?: AbortSignal,
     completedWindow: HistoryWindow = "all",
+    includeLive = state === "active",
   ) => {
-    const live = state === "active";
-    const limit = live ? 10 : 25;
+    const limit = state === "active" ? 10 : 25;
 
     return apiRequest<Page<Submission>>(
-      `/plex/v2/submissions?state=${state}&limit=${limit}&offset=${offset}&include_live=${live}&completed_window=${completedWindow}`,
+      `/plex/v2/submissions?state=${state}&limit=${limit}&offset=${offset}&include_live=${includeLive}&completed_window=${completedWindow}`,
       { cache: "no-store", signal },
     );
   },

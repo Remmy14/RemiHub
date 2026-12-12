@@ -4,6 +4,8 @@ Dashboard queries must never trigger media processing, cleanup,
 JD2 mutation, or progress-event persistence.
 """
 
+from datetime import datetime, timedelta, timezone
+
 from backend.services.plex_jd2_evidence import observe_submission
 from backend.services.plex_library import FileKind, classify_file
 from backend.services.plex_submission import submit_download
@@ -192,7 +194,19 @@ class MonitorAPI:
         *,
         include_live=False,
         include_packages=False,
+        placement_summary=None,
     ):
+        if placement_summary is None:
+            placement_summary = (
+                self.repository.count_submission_placements(submission.submission_id),
+                self.repository.latest_submission_placement(submission.submission_id),
+            )
+        progress_stale = (
+            submission.processing_phase in {"processing", "finalizing"}
+            and submission.processing_updated_at is not None
+            and datetime.now(timezone.utc) - submission.processing_updated_at
+                > timedelta(minutes=10)
+        )
         data = {
             "id": str(submission.submission_id),
             "library": submission.library,
@@ -207,11 +221,15 @@ class MonitorAPI:
             "created_at": _iso(submission.created_at),
             "completed_at": _iso(submission.completed_at),
             "jd2_removed_at": _iso(submission.jd2_removed_at),
-            "placed_files": (
-                self.repository.count_submission_placements(
-                    submission.submission_id
-                )
-            ),
+            "placed_files": placement_summary[0],
+            "latest_placement_at": _iso(placement_summary[1]),
+            "processing": {
+                "phase": submission.processing_phase,
+                "current_file": submission.processing_file,
+                "error": submission.processing_error,
+                "updated_at": _iso(submission.processing_updated_at),
+                "stale": progress_stale,
+            },
             "known_download_files": len(
                 submission.known_download_ids
             ),
@@ -288,12 +306,16 @@ class MonitorAPI:
             offset=offset,
             completed_window=completed_window,
         )
+        summaries = self.repository.monitor_placement_summaries(
+            [item.submission_id for item in submissions]
+        )
 
         return {
             "data": [
                 self.project_submission(
                     item,
                     include_live=include_live,
+                    placement_summary=summaries.get(item.submission_id, (0, None)),
                 )
                 for item in submissions
             ],
