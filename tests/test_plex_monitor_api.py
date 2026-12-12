@@ -144,11 +144,126 @@ class MonitorAPITests(unittest.TestCase):
         result = project_snapshot(self.snapshot())
 
         self.assertEqual(len(result["packages"]), 1)
+        self.assertEqual(result["packages"][0]["name"], "Season 1")
 
         self.assertEqual(
             len(result["packages"][0]["files"]),
             2,
         )
+
+    def test_multi_movie_names_and_parent_progress_share_unique_links(self):
+        links = [
+            {
+                "uuid": 10, "jobUUID": 42, "packageUUID": 100,
+                "name": "First.Movie.2026.mkv", "finished": True,
+                "bytesLoaded": 100, "bytesTotal": 100, "speed": 0,
+            },
+            {
+                "uuid": 11, "jobUUID": 42, "packageUUID": 100,
+                "name": "Second.Movie.2026.mkv", "finished": False,
+                "bytesLoaded": 50, "bytesTotal": 200, "speed": 20,
+            },
+            {
+                "uuid": 12, "jobUUID": 42, "packageUUID": 101,
+                "name": "Third.Movie.2026.mkv", "finished": False,
+                "bytesLoaded": 75, "bytesTotal": 300, "speed": 30,
+            },
+        ]
+        packages = [
+            {
+                "uuid": 100, "name": f"RemiHub - Movies - {self.sid}",
+                "saveTo": str(self.submission.destination), "childCount": 2,
+                "bytesLoaded": 9999, "bytesTotal": 9999,
+            },
+            {
+                "uuid": 101, "name": f"RemiHub - Movies - {self.sid}",
+                "saveTo": str(self.submission.destination), "childCount": 1,
+                "bytesLoaded": 9999, "bytesTotal": 9999,
+            },
+        ]
+        snapshot = normalize_job(
+            self.submission.destination, 42, downloads=links,
+            grabbed=[], packages=packages, collecting=False,
+            extraction_queue=[],
+        )
+        result = project_snapshot(snapshot, submission_name="Movie collection")
+        first, second = result["packages"]
+
+        self.assertEqual(first["name"], "First.Movie.2026, Second.Movie.2026")
+        self.assertEqual(second["name"], "Third.Movie.2026")
+        self.assertEqual([first["id"], second["id"]], ["100", "101"])
+        self.assertEqual(
+            [file["id"] for package in result["packages"] for file in package["files"]],
+            ["10", "11", "12"],
+        )
+        self.assertEqual(result["progress"]["total_files"], 3)
+        self.assertEqual(result["progress"]["finished_files"], 1)
+        self.assertEqual(result["progress"]["bytes_loaded"], 225)
+        self.assertEqual(result["progress"]["bytes_total"], 600)
+        self.assertEqual(result["progress"]["percent"], 37.5)
+        self.assertEqual(result["progress"]["speed_bytes_per_second"], 50)
+        self.assertEqual(
+            result["progress"]["bytes_loaded"],
+            sum(package["progress"]["bytes_loaded"] for package in result["packages"]),
+        )
+        self.observe.return_value = snapshot
+        detail = self.api.get_submission(self.sid)
+        self.assertEqual(detail["id"], str(self.sid))
+        self.assertEqual(detail["job_id"], "42")
+
+    def test_generated_name_falls_back_to_submission_for_empty_package(self):
+        snapshot = JobSnapshot(
+            evidence=SubmissionEvidence(mode=SubmissionMode.UNKNOWN),
+            reason="discovering",
+            packages=({"uuid": 100, "name": f"RemiHub - Movies - {self.sid}"},),
+        )
+        result = project_snapshot(snapshot, submission_name="Movie collection")
+        self.assertEqual(result["packages"][0]["name"], "Movie collection")
+
+    def test_ancillary_links_do_not_hide_media_or_supply_package_title(self):
+        def observe_names(names):
+            links = [
+                {
+                    "uuid": 10 + index, "jobUUID": 42, "packageUUID": 100,
+                    "name": name, "finished": False,
+                    "bytesLoaded": 0, "bytesTotal": 100,
+                }
+                for index, name in enumerate(names)
+            ]
+            return normalize_job(
+                self.submission.destination, 42, downloads=links,
+                grabbed=[], packages=[{
+                    "uuid": 100, "name": f"RemiHub - Movies - {self.sid}",
+                    "saveTo": str(self.submission.destination),
+                    "childCount": len(links),
+                }], collecting=False, extraction_queue=[],
+            )
+
+        with_media = project_snapshot(
+            observe_names(["English.srt", "Spanish.srt", "Movie.2026.mkv"]),
+            submission_name="Movie collection",
+        )
+        self.assertEqual(with_media["packages"][0]["name"], "Movie.2026")
+        self.assertEqual(with_media["progress"]["total_files"], 3)
+
+        with_archive = project_snapshot(
+            observe_names(["English.srt", "Movie.Release.2026.rar"]),
+            submission_name="Movie collection",
+        )
+        self.assertEqual(with_archive["packages"][0]["name"], "Movie.Release.2026")
+
+        ancillary_only = project_snapshot(
+            observe_names(["English.srt", "release.nfo"]),
+            submission_name="Movie collection",
+        )
+        self.assertEqual(ancillary_only["packages"][0]["name"], "Movie collection")
+
+    def test_duplicate_projection_links_are_unavailable(self):
+        snapshot = self.snapshot()
+        duplicate = replace(snapshot, links=snapshot.links + (snapshot.links[0],))
+        result = project_snapshot(duplicate)
+        self.assertFalse(result["available"])
+        self.assertIsNone(result["progress"])
 
     def test_speed_excludes_finished_files(self):
         result = project_snapshot(self.snapshot())

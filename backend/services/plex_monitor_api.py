@@ -4,7 +4,9 @@ Dashboard queries must never trigger media processing, cleanup,
 JD2 mutation, or progress-event persistence.
 """
 
+import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from backend.services.plex_jd2_evidence import observe_submission
 from backend.services.plex_library import FileKind, classify_file
@@ -24,6 +26,41 @@ def _iso(value):
 
 def _display_name(value):
     return value if isinstance(value, str) else "Unnamed"
+
+
+_GENERATED_PACKAGE = re.compile(
+    r"RemiHub - (?:Movies|TV|Concerts) - [0-9a-fA-F-]{36}"
+)
+
+
+def _package_display_name(package, children, submission_name=None):
+    name = package.get("name")
+    if isinstance(name, str) and name.strip() and not (
+        _GENERATED_PACKAGE.fullmatch(name.strip())
+        or name.startswith("RemiHub Automated Download - ")
+    ):
+        return name
+
+    media = [
+        file for file in children
+        if classify_file(file["name"]) is FileKind.MEDIA
+    ]
+    archives = [
+        file for file in children
+        if classify_file(file["name"]) is FileKind.ARCHIVE
+    ]
+    titles = list(dict.fromkeys(
+        Path(file["name"]).stem
+        for file in (media or archives)
+        if Path(file["name"]).stem.strip()
+    ))
+    if titles:
+        return ", ".join(titles[:2]) + (
+            f" + {len(titles) - 2} more" if len(titles) > 2 else ""
+        )
+    if isinstance(submission_name, str) and submission_name.strip():
+        return submission_name.strip()
+    return "Unnamed package"
 
 
 def _link_projection(link):
@@ -104,7 +141,7 @@ def _aggregate(files):
     }
 
 
-def project_snapshot(snapshot):
+def project_snapshot(snapshot, *, submission_name=None):
     """Expose an allowlisted representation of observed JD2 data."""
 
     if not snapshot.available:
@@ -140,12 +177,24 @@ def project_snapshot(snapshot):
 
         packages.append({
             "id": package_id,
-            "name": _display_name(package.get("name")),
+            "name": _package_display_name(package, children, submission_name),
             "progress": _aggregate(children),
             "files": children,
         })
 
-    progress = _aggregate(files)
+    # The parent and children must use the same unique link inventory.
+    package_files = [file for package in packages for file in package["files"]]
+    if (
+        len(package_files) != len(files)
+        or len({file["id"] for file in files}) != len(files)
+    ):
+        return {
+            "available": False,
+            "state": "evidence_unavailable",
+            "progress": None,
+            "packages": [],
+        }
+    progress = _aggregate(package_files)
 
     if not snapshot.discovery_candidate or not files:
         state = "discovering"
@@ -267,7 +316,7 @@ class MonitorAPI:
                         ),
                     )
 
-                    live = project_snapshot(snapshot)
+                    live = project_snapshot(snapshot, submission_name=submission.name)
 
                 except Exception:
                     live = {

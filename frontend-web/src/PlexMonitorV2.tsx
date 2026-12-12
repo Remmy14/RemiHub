@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import { plexV2Api } from "./api/plexV2Api";
@@ -64,6 +64,7 @@ const button =
 
 const statusStyle: Record<string, string> = {
   active: "bg-blue-50 text-blue-800 ring-blue-200",
+  checking: "bg-slate-50 text-slate-700 ring-slate-200",
   discovering: "bg-blue-50 text-blue-800 ring-blue-200",
   downloading: "bg-blue-50 text-blue-800 ring-blue-200",
   extraction_active: "bg-violet-50 text-violet-800 ring-violet-200",
@@ -75,12 +76,14 @@ const statusStyle: Record<string, string> = {
   processing_error: "bg-red-50 text-red-800 ring-red-200",
   processing_stale: "bg-amber-50 text-amber-900 ring-amber-200",
   evidence_unavailable: "bg-amber-50 text-amber-900 ring-amber-200",
+  detail_unavailable: "bg-amber-50 text-amber-900 ring-amber-200",
   attention_required: "bg-amber-50 text-amber-900 ring-amber-200",
   completed: "bg-emerald-50 text-emerald-800 ring-emerald-200",
 };
 
 const labels: Record<string, string> = {
   active: "Active",
+  checking: "Loading details",
   discovering: "Discovering links",
   downloading: "Downloading",
   extraction_active: "Extraction in progress",
@@ -92,6 +95,7 @@ const labels: Record<string, string> = {
   processing_error: "Processing error",
   processing_stale: "Processing status unconfirmed",
   evidence_unavailable: "JD2 status unavailable",
+  detail_unavailable: "Details unavailable",
   attention_required: "Attention required",
   completed: "Completed",
 };
@@ -305,19 +309,22 @@ function PlacementRow({ item }: { item: Placement }) {
   );
 }
 
-function SubmissionDetails({ item }: { item: Submission }) {
+function SubmissionDetails({ item, onDetail }: {
+  item: Submission;
+  onDetail: (detail: Submission | null, unavailable: boolean) => void;
+}) {
   const [detail, setDetail] = useState<Submission | null>(null);
   const [placements, setPlacements] =
     useState<Page<Placement> | null>(null);
 
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState(false);
+  const [detailError, setDetailError] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
 
-    setDetail(null);
     setPlacements(null);
     setError(false);
 
@@ -361,33 +368,70 @@ function SubmissionDetails({ item }: { item: Submission }) {
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let loading = false;
+    setDetail(null);
+    setDetailError(false);
+    onDetail(null, false);
     async function load() {
+      if (loading) return;
       if (document.hidden) {
         timer = setTimeout(load, JD2_POLL_MS);
         return;
       }
+      loading = true;
       try {
         const response = await plexV2Api.detail(item.id, controller.signal);
-        if (!controller.signal.aborted) setDetail(response.data);
+        if (!controller.signal.aborted) {
+          setDetail(response.data);
+          onDetail(response.data, false);
+          setDetailError(false);
+        }
       } catch {
-        if (!controller.signal.aborted) setError(true);
+        if (!controller.signal.aborted) {
+          setDetail(null);
+          onDetail(null, true);
+          setDetailError(true);
+        }
       } finally {
+        loading = false;
         if (!controller.signal.aborted) timer = setTimeout(load, JD2_POLL_MS);
       }
     }
     void load();
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [item.id]);
+    const onVisible = () => {
+      if (!document.hidden) {
+        clearTimeout(timer);
+        if (!loading) {
+          setDetail(null);
+          setDetailError(false);
+          onDetail(null, false);
+          void load();
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [item.id, onDetail]);
 
   return (
     <div className="mt-3 min-w-0 space-y-3 border-t border-slate-200 bg-slate-50/70 pt-3">
       {error && (
         <p role="alert" className="text-sm text-red-700">
-          Details unavailable. Previously displayed data may be stale.
+          Placed media details are unavailable. Previously displayed placements may be stale.
         </p>
       )}
 
-      {!detail && !error && (
+      {detailError && (
+        <p role="alert" className="text-sm text-red-700">
+          Current download progress is unavailable.
+        </p>
+      )}
+
+      {!detail && !detailError && (
         <p className="text-sm text-slate-500">Loading details…</p>
       )}
 
@@ -425,19 +469,37 @@ function SubmissionDetails({ item }: { item: Submission }) {
 
 function SubmissionCard({ item }: { item: Submission }) {
   const [expanded, setExpanded] = useState(false);
-  const progress = item.live?.progress;
-  const status = displayStatus(item);
+  const [expandedDetail, setExpandedDetail] = useState<Submission | null>(null);
+  const [expandedDetailUnavailable, setExpandedDetailUnavailable] = useState(false);
+  const onDetail = useCallback((detail: Submission | null, unavailable: boolean) => {
+    setExpandedDetail(detail);
+    setExpandedDetailUnavailable(unavailable);
+  }, []);
+  const progress = expanded ? expandedDetail?.live?.progress : item.live?.progress;
+  const status = !expanded
+    ? displayStatus(item)
+    : expandedDetail
+      ? expandedDetail.live?.available === false
+        ? "evidence_unavailable"
+        : displayStatus(expandedDetail)
+      : expandedDetailUnavailable ? "detail_unavailable" : "checking";
+  const displayItem = expanded ? expandedDetail : item;
   const statusLabel = labels[status] || "Status unavailable";
-  const shownFiles = progress && progress.total_files > 0
-    ? progress.total_files : item.known_download_files;
+  const shownFiles = progress
+    ? progress.total_files
+    : (expandedDetail?.known_download_files ?? item.known_download_files);
 
   return (
-    <article className={`${panel} min-w-0 overflow-hidden ${status === "attention_required" || status === "evidence_unavailable" || status === "processing_error" ? "border-l-4 border-l-amber-400" : ""}`}>
+    <article className={`${panel} min-w-0 overflow-hidden ${status === "attention_required" || status === "evidence_unavailable" || status === "detail_unavailable" || status === "processing_error" ? "border-l-4 border-l-amber-400" : ""}`}>
       <button
         type="button"
         className="flex w-full min-w-0 flex-wrap items-start gap-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 sm:flex-nowrap"
         aria-expanded={expanded}
-        onClick={() => setExpanded(value => !value)}
+        onClick={() => {
+          setExpanded(value => !value);
+          setExpandedDetail(null);
+          setExpandedDetailUnavailable(false);
+        }}
       >
         <span aria-hidden="true" className="mt-0.5 text-slate-500">{expanded ? "▾" : "▸"}</span>
 
@@ -460,14 +522,14 @@ function SubmissionCard({ item }: { item: Submission }) {
       </button>
 
       <div className="mt-2 space-y-2 pl-5">
-        {item.processing?.current_file && (status === "processing" || status === "processing_stale") && (
-          <p className="break-all text-xs text-indigo-800">{status === "processing_stale" ? "Last reported file" : "Processing"}: {safeText(item.processing.current_file)}</p>
+        {displayItem?.processing?.current_file && (status === "processing" || status === "processing_stale") && (
+          <p className="break-all text-xs text-indigo-800">{status === "processing_stale" ? "Last reported file" : "Processing"}: {safeText(displayItem?.processing?.current_file)}</p>
         )}
-        {item.processing?.error && status === "processing_error" && (
-          <p role="alert" className="text-xs text-red-800">{safeText(item.processing.error)}</p>
+        {displayItem?.processing?.error && status === "processing_error" && (
+          <p role="alert" className="text-xs text-red-800">{safeText(displayItem?.processing?.error)}</p>
         )}
-        {item.processing?.current_file && status === "processing_error" && (
-          <p className="break-all text-xs text-red-800">File: {safeText(item.processing.current_file)}</p>
+        {displayItem?.processing?.current_file && status === "processing_error" && (
+          <p className="break-all text-xs text-red-800">File: {safeText(displayItem?.processing?.current_file)}</p>
         )}
         {item.latest_placement_at && (
           <p className="text-xs text-slate-600">Last placed {placementTimeText(item.latest_placement_at)}</p>
@@ -488,7 +550,7 @@ function SubmissionCard({ item }: { item: Submission }) {
         </div>
       </div>
 
-      {expanded && <SubmissionDetails item={item} />}
+      {expanded && <SubmissionDetails item={item} onDetail={onDetail} />}
     </article>
   );
 }
