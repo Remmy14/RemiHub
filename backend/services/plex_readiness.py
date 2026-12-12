@@ -102,7 +102,7 @@ class ReadinessResult:
         return self.reason is ReadinessReason.READY
 
 
-def _has_incomplete_companion(path: Path) -> bool:
+def has_incomplete_companion(path: Path) -> bool:
     """Check for JD2's known incomplete-file companions."""
 
     for suffix in (".encrypted", ".part"):
@@ -160,7 +160,7 @@ def evaluate_readiness(
                 ReadinessReason.EMPTY_FILE
             )
 
-        if _has_incomplete_companion(path):
+        if has_incomplete_companion(path):
             return ReadinessResult(
                 ReadinessReason.INCOMPLETE_COMPANION
             )

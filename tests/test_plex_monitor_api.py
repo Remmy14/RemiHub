@@ -177,6 +177,21 @@ class MonitorAPITests(unittest.TestCase):
         self.assertNotIn("Internal message", rendered)
         self.assertNotIn("/test/Temp", rendered)
 
+    def test_archive_media_count_ignores_historical_sample(self):
+        submission = replace(
+            self.submission,
+            contains_archives=True,
+            archive_media_paths=frozenset({
+                self.submission.destination / "Show.S01E01.mkv",
+                self.submission.destination / "Show.sample.mkv",
+            }),
+        )
+        self.repo.list_monitor_submissions.return_value = (submission,)
+        self.assertEqual(
+            self.api.list_submissions()["data"][0]["expected_archive_media"],
+            1,
+        )
+
     def test_default_list_does_not_query_jd2(self):
         self.api.list_submissions()
 

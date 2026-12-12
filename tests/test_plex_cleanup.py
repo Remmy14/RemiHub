@@ -3,7 +3,7 @@ import unittest
 
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from backend.services.plex_library import PlexPaths
@@ -12,7 +12,6 @@ from backend.services.plex_readiness import (
     SubmissionEvidence,
     SubmissionMode,
 )
-from backend.services.plex_receipts import ReceiptStore
 
 
 class PlexCleanupTests(unittest.TestCase):
@@ -42,15 +41,9 @@ class PlexCleanupTests(unittest.TestCase):
 
         self.managed.mkdir()
 
-        self.store = ReceiptStore(
-            self.root / "receipts"
-        )
-
+        self.record = Mock()
         self.processor = MediaProcessor(
-            self.paths,
-            load_receipt=self.store.load,
-            save_receipt=self.store.save,
-            confirm_storage=lambda receipt: None,
+            self.paths, record_placement=self.record,
         )
 
         self.complete = SubmissionEvidence(
@@ -469,9 +462,7 @@ class PlexCleanupTests(unittest.TestCase):
         self.assertFalse(media.exists())
         self.assertTrue(info.exists())
 
-        receipts = list(self.store.iter_receipts())
-
-        self.assertEqual(len(receipts), 1)
+        self.assertEqual(self.record.call_count, 1)
 
         cleanup = self.cleanup_managed(
             evidence,

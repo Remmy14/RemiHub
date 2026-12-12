@@ -4,7 +4,6 @@ import unittest
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -151,7 +150,7 @@ class ArchiveInventoryTests(unittest.TestCase):
             self.ensure()
 
     def test_existing_receipt_prevents_late_capture(self):
-        receipt = SimpleNamespace(source=self.first)
+        receipt = self.first
 
         with self.assertRaises(CompletionBlocked):
             self.ensure(receipts=[receipt])
@@ -170,7 +169,7 @@ class ArchiveInventoryTests(unittest.TestCase):
             self.ensure(
                 submission=submission,
                 receipts=[
-                    SimpleNamespace(source=self.first),
+                    self.first,
                 ],
             ),
             self.manifest,
@@ -215,8 +214,8 @@ class ArchiveInventoryTests(unittest.TestCase):
             self.ensure(
                 submission=submission,
                 receipts=[
-                    SimpleNamespace(source=self.first),
-                    SimpleNamespace(source=self.second),
+                    self.first,
+                    self.second,
                 ],
             ),
             self.manifest,

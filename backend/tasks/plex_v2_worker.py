@@ -22,9 +22,6 @@ from backend.services.plex_library import (
     PlexPaths,
 )
 
-from backend.services.plex_placement_journal import (
-    PlacementJournal,
-)
 from backend.services import jdownloader_api_service as jd2
 from backend.services.plex_jd2_removal import (
     read_complete_inventory,
@@ -32,7 +29,6 @@ from backend.services.plex_jd2_removal import (
 )
 
 from backend.services.plex_processor import MediaProcessor
-from backend.services.plex_receipts import ReceiptStore
 from backend.services.plex_repository import PlexRepository
 from backend.services.plex_runtime import PlexRuntime
 from backend.services.plex_storage import MergerFSStorage
@@ -199,31 +195,16 @@ def build_runtime(state):
 
     if state.is_relative_to(paths.media_root):
         raise RuntimeError(
-            "Journal cannot reside inside media pool"
+            "Worker state cannot reside inside media pool"
         )
 
-    receipts = ReceiptStore(
-        state / "receipts"
-    )
-
-    journal = PlacementJournal(
-        state / "journal",
-        paths,
-        receipts,
-        guard_storage=guard,
-        confirm_storage=storage.confirm_storage,
-        inspect_content=storage.inspect_content,
-    )
-
+    repository = PlexRepository(paths)
     processor = MediaProcessor(
         paths,
-        load_receipt=receipts.load,
-        save_receipt=receipts.save,
-        confirm_storage=storage.confirm_storage,
-        placement_journal=journal,
+        record_placement=repository.record_placement,
+        prior_placement=repository.prior_placement,
+        destination_owner=repository.destination_owner,
     )
-
-    repository = PlexRepository(paths)
 
     def update_library(section):
         # A failed Plex connection must not prevent placement.
@@ -274,7 +255,6 @@ def build_runtime(state):
 
     return PlexRuntime(
         processor,
-        receipts,
         repository,
         guard_storage=guard,
         maintenance_active=lambda: (

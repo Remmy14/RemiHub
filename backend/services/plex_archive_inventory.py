@@ -98,21 +98,12 @@ def discover_archive_media(root: Path) -> frozenset[Path]:
     return frozenset(result)
 
 
-def receipt_sources(root, receipts) -> frozenset[Path]:
-    result = set()
-
-    for receipt in receipts:
-        if not receipt.source.is_relative_to(root):
-            continue
-
-        if receipt.source in result:
-            raise CompletionBlocked(
-                "Multiple receipts for an archive output"
-            )
-
-        result.add(receipt.source)
-
-    return frozenset(result)
+def recorded_sources(root, sources) -> frozenset[Path]:
+    return frozenset(
+        Path(path) for path in sources
+        if Path(path).is_relative_to(root)
+        and classify_file(path) is FileKind.MEDIA
+    )
 
 
 def validate_archive_progress(
@@ -120,7 +111,7 @@ def validate_archive_progress(
     present: frozenset[Path],
     recorded: frozenset[Path],
 ) -> None:
-    """Every inventoried file must remain staged or have a receipt."""
+    """Every inventoried file must remain staged or have a placement."""
 
     if not manifest:
         raise CompletionBlocked("Empty archive inventory")
@@ -134,13 +125,13 @@ def validate_archive_progress(
 def ensure_archive_inventory(
     submission,
     snapshot,
-    receipts,
+    placed_sources,
     repository,
 ) -> frozenset[Path]:
     """Capture the complete media inventory before the first move.
 
     On subsequent runs, validate against the durable inventory,
-    allowing previously placed files to be represented by receipts.
+    allowing previously placed files to be represented by placements.
     """
 
     if not terminal_archive(snapshot):
@@ -165,9 +156,11 @@ def ensure_archive_inventory(
     root = submission.destination
 
     present = discover_archive_media(root)
-    recorded = receipt_sources(root, receipts)
+    recorded = recorded_sources(root, placed_sources)
 
     manifest = submission.archive_media_paths
+    if manifest is not None:
+        manifest = frozenset(path for path in manifest if classify_file(path) is FileKind.MEDIA)
 
     if manifest is None:
         # An inventory captured after processing has begun could

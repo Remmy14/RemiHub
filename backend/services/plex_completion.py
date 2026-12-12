@@ -11,10 +11,6 @@ from backend.services.plex_library import (
     FileKind,
     classify_file,
 )
-from backend.services.plex_placement import (
-    PlacementReceipt,
-    verify_published_media,
-)
 from backend.services.plex_readiness import SubmissionMode
 
 
@@ -38,7 +34,8 @@ class CompletionPlan:
     job_id: int
     contains_archives: bool
     records: tuple[HistoryRecord, ...]
-    receipts: tuple[PlacementReceipt, ...]
+    expected_media: frozenset[Path]
+    expected_destinations: tuple[tuple[Path, Path], ...]
 
     @property
     def download_ids(self) -> frozenset[int]:
@@ -71,15 +68,13 @@ def _validate_media_path(root: Path, path: Path) -> None:
 def prepare_completion(
     submission,
     snapshot: JobSnapshot,
-    receipts,
+    placed_sources,
     *,
     archive_outputs: frozenset[Path] | None = None,
 ) -> CompletionPlan:
     """Construct a completion plan without modifying anything.
 
-    archive_outputs must come from an independently established,
-    durable extraction-output inventory. Never derive it solely
-    from existing placement receipts or an empty staging tree.
+    Archive outputs come from the durable extraction inventory.
     """
 
     evidence = snapshot.evidence
@@ -158,26 +153,20 @@ def prepare_completion(
     for path in expected:
         _validate_media_path(root, path)
 
-    # Require exact receipt coverage. One successful media file
-    # must never stand in for an entire multi-file submission.
-
-    receipt_by_source = {}
-
-    for receipt in receipts:
-        if not receipt.source.is_relative_to(root):
-            continue
-
-        if receipt.source in receipt_by_source:
-            raise CompletionBlocked(
-                "Multiple receipts for the same source"
-            )
-
-        receipt_by_source[receipt.source] = receipt
-
-    if set(receipt_by_source) != expected:
-        raise CompletionBlocked(
-            "Expected media and placement receipts do not match"
-        )
+    # Samples are disposable even if an older worker placed one. Preserve
+    # those historical rows without counting them toward completion.
+    placed = {
+        Path(source): Path(destination)
+        for source, destination in placed_sources.items()
+        if Path(source).is_relative_to(root)
+    }
+    if not expected.issubset(placed):
+        raise CompletionBlocked("Expected media has no database placement")
+    if any(classify_file(path) is FileKind.MEDIA for path in placed.keys() - expected):
+        raise CompletionBlocked("Unexpected media placement requires reconciliation")
+    destinations = [placed[source] for source in expected]
+    if len(destinations) != len(set(destinations)):
+        raise CompletionBlocked("Expected media shares a library destination")
 
     packages = {}
 
@@ -263,16 +252,6 @@ def prepare_completion(
             "History inventory is incomplete"
         )
 
-    selected = tuple(
-        receipt_by_source[path]
-        for path in sorted(expected)
-    )
-
-    if len({r.destination for r in selected}) != len(selected):
-        raise CompletionBlocked(
-            "Multiple media files share a final destination"
-        )
-
     return CompletionPlan(
         submission_id=submission.submission_id,
         library=submission.library,
@@ -282,62 +261,20 @@ def prepare_completion(
         records=tuple(
             history[key] for key in sorted(history)
         ),
-        receipts=selected,
+        expected_media=frozenset(expected),
+        expected_destinations=tuple(sorted(
+            ((source, placed[source]) for source in expected),
+            key=lambda entry: str(entry[0]),
+        )),
     )
 
 
-def finalize_completion(
-    plan: CompletionPlan,
-    repository,
-    *,
-    guard_storage,
-    confirm_storage,
-) -> bool:
-    """Finalize after cleanup using freshly verified storage.
-
-    The runtime must hold its exclusive processing lock and
-    establish fresh terminal JD2 evidence.
-
-    This function never deletes files or JD2 records.
-    """
-
+def finalize_completion(plan: CompletionPlan, repository, *, guard_storage) -> bool:
+    """Commit JD2 history and completion after staging cleanup."""
     guard_storage()
-
-    def require_clean_root():
-        parent = plan.root.parent
-
-        if (
-            not parent.is_dir()
-            or parent.resolve(strict=True) != parent
-        ):
-            raise CompletionBlocked(
-                "Submission staging parent unavailable"
-            )
-
-        try:
-            plan.root.lstat()
-        except FileNotFoundError:
-            return
-
-        raise CompletionBlocked(
-            "Submission staging directory still exists"
-        )
-
-    require_clean_root()
-
-    # A receipt establishes prior publication. Reverify that
-    # its destination is still safe before final completion.
-
-    for receipt in plan.receipts:
-        confirm_storage(receipt)
-        verify_published_media(receipt)
-
-    # These imports are independently idempotent.
-    for receipt in plan.receipts:
-        repository.record_placement(receipt)
-
-    guard_storage()
-    require_clean_root()
-
-    # History and completion are committed together.
+    parent = plan.root.parent
+    if not parent.is_dir() or parent.resolve(strict=True) != parent:
+        raise CompletionBlocked("Submission staging parent unavailable")
+    if plan.root.exists() or plan.root.is_symlink():
+        raise CompletionBlocked("Submission staging directory still exists")
     return repository.record_completion(plan)

@@ -10,7 +10,7 @@ import hashlib
 import json
 
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
@@ -22,7 +22,7 @@ from backend.services.plex_library import (
     PlexPaths,
     classify_file,
 )
-from backend.services.plex_placement import PlacementReceipt
+from backend.services.plex_placement import Placement
 from backend.services.plex_readiness import SubmissionMode
 from backend.services.plex_submission import (
     Submission,
@@ -82,22 +82,14 @@ def _submission_from_row(row) -> StoredSubmission:
     )
 
 
-def placement_id(receipt: PlacementReceipt) -> str:
-    """Use the same stable identity as the local receipt store."""
-
-    identity = {
-        "source": str(receipt.source),
-        "fingerprint": asdict(receipt.source_fingerprint),
-    }
-
-    encoded = json.dumps(
-        identity,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-    ).encode("utf-8")
-
-    return hashlib.sha256(encoded).hexdigest()
+def placement_id(placement: Placement) -> str:
+    """Stable identity for one publication, including repeated content."""
+    return hashlib.sha256(
+        (
+            str(placement.source) + "\0" + str(placement.destination)
+            + "\0" + placement.sha256 + "\0" + placement.publication_id
+        ).encode("utf-8")
+    ).hexdigest()
 
 
 def placement_owner(
@@ -400,120 +392,118 @@ class PlexRepository:
 
         return True
 
-    def record_placement(
-        self,
-        receipt: PlacementReceipt,
-    ) -> bool:
-        """Import an immutable local receipt into monitoring history.
-
-        Repeated imports of the same receipt are harmless.
-        Managed ownership must match the existing submission.
-        """
-
-        library, submission_id = placement_owner(
-            self.paths,
-            receipt.source,
-        )
-
-        destination = Path(receipt.destination)
-
+    def record_placement(self, placement: Placement) -> bool:
+        """Record publication at its actual time before removing staging."""
+        library, submission_id = placement_owner(self.paths, placement.source)
+        destination = Path(placement.destination)
         if (
             not destination.is_absolute()
             or ".." in destination.parts
-            or not destination.is_relative_to(
-                self.paths.library_directory(library)
-            )
+            or not destination.is_relative_to(self.paths.library_directory(library))
             or destination == self.paths.library_directory(library)
         ):
-            raise RepositoryError(
-                "Placement destination is outside its library"
-            )
+            raise RepositoryError("Placement destination is outside its library")
 
-        identity = placement_id(receipt)
-
-        fingerprint = asdict(
-            receipt.source_fingerprint
-        )
-
-        values = (
-            str(submission_id) if submission_id else None,
-            library,
-            str(receipt.source),
-            str(receipt.destination),
-            receipt.size,
-            receipt.sha256,
-            fingerprint,
-            receipt.replaced_existing,
-            receipt.reused_existing,
-        )
-
+        identity = placement_id(placement)
         with self._transaction() as cursor:
             if submission_id is not None:
                 cursor.execute(
-                    """
-                    SELECT library, staging_path
-                    FROM public.plex_v2_submissions
-                    WHERE id = %s
-                    """,
+                    "SELECT library, staging_path FROM public.plex_v2_submissions WHERE id = %s",
                     (str(submission_id),),
                 )
+                if cursor.fetchone() != (
+                    library, str(self.paths.submission_directory(library, submission_id))
+                ):
+                    raise RepositoryError("Managed placement has no matching submission")
 
-                row = cursor.fetchone()
-
-                expected_root = self.paths.submission_directory(
-                    library,
-                    submission_id,
+            # A recovery may re-observe a publication whose row was already
+            # committed before staging cleanup. Only the latest matching row
+            # is a retry; an older A row must not hide a new A after B.
+            if placement.reused_existing:
+                cursor.execute(
+                    """SELECT destination_path, sha256
+                       FROM public.plex_v2_placements
+                       WHERE source_path = %s
+                       ORDER BY recorded_at DESC, receipt_id DESC LIMIT 1""",
+                    (str(placement.source),),
                 )
-
-                if row != (library, str(expected_root)):
-                    raise RepositoryError(
-                        "Managed placement has no matching submission"
-                    )
+                latest = cursor.fetchone()
+                if latest == (str(destination), placement.sha256):
+                    return False
 
             cursor.execute(
-                """
-                INSERT INTO public.plex_v2_placements (
-                    receipt_id, submission_id, library,
-                    source_path, destination_path,
-                    size_bytes, sha256, source_fingerprint,
-                    replaced_existing, reused_existing
+                """INSERT INTO public.plex_v2_placements (
+                    receipt_id, submission_id, library, source_path,
+                    destination_path, size_bytes, sha256, source_fingerprint,
+                    replaced_existing, reused_existing, recorded_at
+                ) VALUES (
+                    %s, %s, %s, %s, %s, %s, %s,
+                    '{"not_recorded": true}'::jsonb, %s, %s, %s
                 )
-                VALUES (
-                    %s, %s, %s, %s, %s,
-                    %s, %s, %s::jsonb, %s, %s
-                )
-                ON CONFLICT (receipt_id) DO NOTHING
-                """,
+                ON CONFLICT (receipt_id) DO NOTHING""",
                 (
-                    identity,
-                    *values[:6],
-                    json.dumps(fingerprint),
-                    *values[7:],
+                    identity, str(submission_id) if submission_id else None,
+                    library, str(placement.source), str(destination),
+                    placement.size, placement.sha256, placement.replaced_existing,
+                    placement.reused_existing, placement.placed_at,
                 ),
             )
+            return cursor.rowcount == 1
 
-            if cursor.rowcount == 1:
-                return True
-
+    def prior_placement(self, source: Path):
+        """Return the latest recorded content for interrupted source cleanup."""
+        with self._transaction() as cursor:
             cursor.execute(
-                """
-                SELECT submission_id::text, library,
-                       source_path, destination_path,
-                       size_bytes, sha256, source_fingerprint,
-                       replaced_existing, reused_existing
-                FROM public.plex_v2_placements
-                WHERE receipt_id = %s
-                """,
-                (identity,),
+                """SELECT destination_path, size_bytes, sha256
+                   FROM public.plex_v2_placements
+                   WHERE source_path = %s
+                   ORDER BY recorded_at DESC, receipt_id DESC LIMIT 1""",
+                (str(source),),
             )
+            row = cursor.fetchone()
+        return (Path(row[0]), row[1], row[2]) if row else None
 
-            if cursor.fetchone() != values:
-                raise RepositoryError(
-                    "Conflicting placement receipt in database"
-                )
+    def destination_owner(self, submission_id, destination: Path, source: Path) -> Path | None:
+        """Find a managed media source already recorded at this destination."""
+        with self._transaction() as cursor:
+            cursor.execute(
+                """SELECT source_path FROM public.plex_v2_placements
+                   WHERE submission_id = %s AND destination_path = %s
+                     AND source_path <> %s""",
+                (str(submission_id), str(destination), str(source)),
+            )
+            sources = [Path(row[0]) for row in cursor.fetchall()]
+        return next((source for source in sources if classify_file(source) is FileKind.MEDIA), None)
 
-        return False
+    def libraries_with_placements(self) -> frozenset[str]:
+        """Recover Plex scan requests from committed placement rows at startup."""
+        with self._transaction() as cursor:
+            cursor.execute("SELECT DISTINCT library FROM public.plex_v2_placements")
+            return frozenset(row[0] for row in cursor.fetchall() if row[0] in LIBRARIES)
 
+    def placement_destinations(self, submission_id) -> dict[Path, Path]:
+        with self._transaction() as cursor:
+            cursor.execute(
+                """SELECT source_path, destination_path FROM public.plex_v2_placements
+                   WHERE submission_id = %s ORDER BY recorded_at""",
+                (str(submission_id),),
+            )
+            rows = cursor.fetchall()
+        destinations = {}
+        for source, destination in rows:
+            source, destination = Path(source), Path(destination)
+            if source in destinations and destinations[source] != destination:
+                raise RepositoryError("Source has conflicting recorded destinations")
+            destinations[source] = destination
+        return destinations
+
+    def placement_sources(self, submission_id) -> frozenset[Path]:
+        with self._transaction() as cursor:
+            cursor.execute(
+                "SELECT source_path FROM public.plex_v2_placements WHERE submission_id = %s",
+                (str(submission_id),),
+            )
+            return frozenset(Path(row[0]) for row in cursor.fetchall())
 
     def record_completion(self, plan) -> bool:
         """Atomically archive terminal JD2 history and mark complete.
@@ -530,15 +520,10 @@ class PlexRepository:
         if (
             plan.root != expected_root
             or not plan.records
-            or not plan.receipts
+            or not plan.expected_media
             or len(plan.download_ids) != len(plan.records)
         ):
             raise RepositoryError("Invalid completion plan")
-
-        receipt_ids = {
-            placement_id(receipt)
-            for receipt in plan.receipts
-        }
 
         with self._transaction() as cursor:
             cursor.execute(
@@ -583,35 +568,36 @@ class PlexRepository:
                     Path(value) for value in row[7]
                 )
 
-                receipt_media = frozenset(
-                    receipt.source for receipt in plan.receipts
-                )
-
-                if expected_media != receipt_media:
-                    raise RepositoryError(
-                        "Archive completion inventory mismatch"
-                    )
+                if not plan.expected_media.issubset(expected_media):
+                    raise RepositoryError("Archive completion inventory mismatch")
 
             already_completed = row[6] is not None
 
             cursor.execute(
-                """
-                SELECT receipt_id
-                FROM public.plex_v2_placements
-                WHERE submission_id = %s
-                """,
+                "SELECT source_path, destination_path FROM public.plex_v2_placements WHERE submission_id = %s",
                 (str(plan.submission_id),),
             )
-
-            stored_ids = {
-                record[0]
-                for record in cursor.fetchall()
-            }
-
-            if stored_ids != receipt_ids:
-                raise RepositoryError(
-                    "Database placement inventory does not match"
-                )
+            stored_destinations = {}
+            for source, destination in cursor.fetchall():
+                source, destination = Path(source), Path(destination)
+                if source in stored_destinations and stored_destinations[source] != destination:
+                    raise RepositoryError("Source has conflicting recorded destinations")
+                stored_destinations[source] = destination
+            stored_sources = set(stored_destinations)
+            if not plan.expected_media.issubset(stored_sources):
+                raise RepositoryError("Expected placement missing from database")
+            if tuple(sorted(
+                ((source, stored_destinations[source]) for source in plan.expected_media),
+                key=lambda entry: str(entry[0]),
+            )) != plan.expected_destinations:
+                raise RepositoryError("Completion destinations changed")
+            if len(set(stored_destinations[source] for source in plan.expected_media)) != len(plan.expected_media):
+                raise RepositoryError("Expected media shares a library destination")
+            if any(
+                classify_file(path) is FileKind.MEDIA
+                for path in stored_sources - plan.expected_media
+            ):
+                raise RepositoryError("Unexpected media placement in database")
 
             for record in plan.records:
                 if not already_completed:
@@ -964,19 +950,15 @@ class PlexRepository:
                 return existing
 
             cursor.execute(
-                """
-                SELECT EXISTS (
-                    SELECT 1
-                    FROM public.plex_v2_placements
-                    WHERE submission_id = %s
-                )
-                """,
+                "SELECT source_path FROM public.plex_v2_placements WHERE submission_id = %s",
                 (str(submission.submission_id),),
             )
-
-            if cursor.fetchone()[0]:
+            if any(
+                classify_file(row[0]) is FileKind.MEDIA
+                for row in cursor.fetchall()
+            ):
                 raise RepositoryError(
-                    "Archive placement predates inventory capture"
+                    "Archive media placement predates inventory capture"
                 )
 
             cursor.execute(

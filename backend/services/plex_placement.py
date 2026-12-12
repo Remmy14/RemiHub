@@ -1,366 +1,232 @@
-"""Verified media publication and independent staging cleanup.
-
-The caller owns directory validation, readiness and serialization
-of operations targeting the same destination.
-
-Multi-branch mergerfs behavior requires separate integration validation.
-"""
+"""Copy verified media to the library and publish it atomically."""
 
 import hashlib
 import os
 import stat
 import tempfile
-
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
-from backend.services.plex_readiness import FileFingerprint
-
-
-COPY_CHUNK_SIZE = 4 * 1024 * 1024
+from backend.services.plex_readiness import FileObservation, has_incomplete_companion
 
 
 class PlacementError(RuntimeError):
-    """Media placement or cleanup could not be safely completed."""
-
-
-class FileChangedDuringVerification(PlacementError):
-    """A file fingerprint changed during a read-only verification."""
+    pass
 
 
 @dataclass(frozen=True)
-class PlacementReceipt:
+class Placement:
     source: Path
     destination: Path
-    source_fingerprint: FileFingerprint
     size: int
     sha256: str
     replaced_existing: bool
     reused_existing: bool
+    placed_at: datetime
+    source_identity: tuple | None = None
+    publication_id: str = field(default_factory=lambda: uuid4().hex)
 
 
-def _regular_file_stat(path: Path):
+def _regular(path: Path):
     info = path.lstat()
-
     if not stat.S_ISREG(info.st_mode):
-        raise PlacementError(
-            f"Not a regular file: {path}"
-        )
-
+        raise PlacementError(f"Not a regular file: {path}")
     return info
 
 
-def _fingerprint(path: Path) -> FileFingerprint:
-    return FileFingerprint.from_stat(
-        _regular_file_stat(path)
-    )
-
-
-def _optional_fingerprint(
-    path: Path,
-) -> FileFingerprint | None:
-    try:
-        return _fingerprint(path)
-    except FileNotFoundError:
-        return None
-
-
-def _assert_source(
-    source: Path,
-    expected: FileFingerprint,
-) -> None:
-    if _fingerprint(source) != expected:
-        raise PlacementError(
-            f"Source changed after readiness check: {source}"
-        )
-
-    for suffix in (".encrypted", ".part"):
-        companion = source.with_name(
-            source.name + suffix
-        )
-
-        try:
-            companion.lstat()
-        except FileNotFoundError:
-            continue
-
-        raise PlacementError(
-            f"Incomplete companion exists: {companion}"
-        )
-
-
 def _digest(path: Path) -> str:
-    """Hash a regular file and reject changes during verification."""
-
-    before = _fingerprint(path)
-
     digest = hashlib.sha256()
-
-    with path.open("rb") as handle:
-        while chunk := handle.read(COPY_CHUNK_SIZE):
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
-
-    after = _fingerprint(path)
-
-    if after != before:
-        raise FileChangedDuringVerification(
-            f"File changed during verification: {path}; "
-            f"before={before!r}; after={after!r}"
-        )
-
     return digest.hexdigest()
 
 
-def _fsync_directory(path: Path) -> None:
-    fd = os.open(
-        path,
-        os.O_RDONLY | os.O_DIRECTORY,
-    )
-
+def _sync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        os.fsync(fd)
+        os.fsync(descriptor)
     finally:
-        os.close(fd)
+        os.close(descriptor)
 
 
-def _copy_to_temporary(
-    source: Path,
-    output,
-    mode: int,
-) -> tuple[int, str]:
-    digest = hashlib.sha256()
-    size = 0
-
-    with source.open("rb") as handle:
-        while chunk := handle.read(COPY_CHUNK_SIZE):
-            written = output.write(chunk)
-
-            if written != len(chunk):
-                raise PlacementError(
-                    "Incomplete destination write"
-                )
-
-            digest.update(chunk)
-            size += written
-
-    output.flush()
-
-    # Preserve ordinary source permissions, not special mode bits.
-    os.fchmod(output.fileno(), mode & 0o777)
-
-    os.fsync(output.fileno())
-
-    return size, digest.hexdigest()
+def _identity(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def _verify_destination(
-    destination: Path,
-    size: int,
-    sha256: str,
-) -> None:
-    if _fingerprint(destination).size != size:
-        raise PlacementError(
-            f"Destination size verification failed: {destination}"
-        )
+def _require_ready_source(source: Path, info, ready: FileObservation | None) -> None:
+    if ready is None:
+        return
+    fingerprint = ready.fingerprint
+    expected = (
+        fingerprint.device, fingerprint.inode, fingerprint.size,
+        fingerprint.modified_ns, fingerprint.changed_ns,
+    )
+    if ready.path != source or _identity(info) != expected:
+        raise PlacementError("Source changed since readiness observation")
 
-    if _digest(destination) != sha256:
-        raise PlacementError(
-            f"Destination content verification failed: {destination}"
-        )
+
+def _reject_incomplete_companions(source: Path) -> None:
+    if has_incomplete_companion(source):
+        raise PlacementError("Incomplete companion appeared beside source")
+
+
+def _require_unchanged_source(source: Path, before, ready: FileObservation | None) -> None:
+    current = _regular(source)
+    _require_ready_source(source, current, ready)
+    if _identity(current) != _identity(before):
+        raise PlacementError("Source changed during publication")
+
+
+def _clear_abandoned_temporaries(parent: Path) -> None:
+    """Remove only stale temporary files created by this worker."""
+    threshold = time.time() - 3600
+    for path in parent.glob(".rh-tmp-plex-*"):
+        try:
+            info = path.lstat()
+            if (
+                len(path.name) == len(".rh-tmp-plex-") + 8
+                and stat.S_ISREG(info.st_mode)
+                and info.st_mtime < threshold
+            ):
+                path.unlink()
+        except FileNotFoundError:
+            continue
 
 
 def publish_media(
-    source: Path,
-    destination: Path,
-    *,
-    expected: FileFingerprint,
-) -> PlacementReceipt:
-    """Publish verified media without removing its staging copy.
+    source: Path, destination: Path, *, ready: FileObservation | None = None,
+) -> Placement:
+    """Verify a temporary copy, then replace the destination.
 
-    Existing destinations are replaced only after the new temporary
-    copy has been verified.
-
-    The caller must persist a receipt before attempting source cleanup.
+    The source stays in staging until the caller commits a placement row.
+    A matching destination can be recovered after interruption without copying.
     """
+    source, destination = Path(source), Path(destination)
+    if not source.is_absolute() or not destination.is_absolute() or source == destination:
+        raise PlacementError("Invalid placement paths")
+    if source.parent.resolve(strict=True) != source.parent:
+        raise PlacementError("Unsafe source directory")
+    if destination.parent.resolve(strict=True) != destination.parent:
+        raise PlacementError("Unsafe destination directory")
 
-    source = Path(source)
-    destination = Path(destination)
+    before = _regular(source)
+    _require_ready_source(source, before, ready)
+    _reject_incomplete_companions(source)
+    if before.st_size <= 0:
+        raise PlacementError("Cannot place empty media")
 
-    if not source.is_absolute() or not destination.is_absolute():
-        raise PlacementError(
-            "Placement paths must be absolute"
-        )
-
-    if source.resolve() == destination.resolve():
-        raise PlacementError(
-            "Source and destination are the same path"
-        )
-
-    _assert_source(source, expected)
-
-    if expected.size <= 0:
-        raise PlacementError(
-            "Cannot place empty media"
-        )
-
-    if not destination.parent.is_dir():
-        raise PlacementError(
-            "Destination directory does not exist"
-        )
-
-    original = _optional_fingerprint(destination)
-
-    # Recover an interrupted placement, including cases where
-    # the old implementation left two names for the same inode.
-    if original is not None and original.size == expected.size:
-        source_digest = _digest(source)
-
-        if _digest(destination) == source_digest:
-            _assert_source(source, expected)
-
-            if _fingerprint(destination) != original:
-                raise PlacementError(
-                    "Destination changed during recovery"
-                )
-
-            with destination.open("rb") as handle:
-                os.fsync(handle.fileno())
-
-            _fsync_directory(destination.parent)
-
-            return PlacementReceipt(
-                source=source,
-                destination=destination,
-                source_fingerprint=expected,
-                size=expected.size,
-                sha256=source_digest,
-                replaced_existing=False,
-                reused_existing=True,
-            )
-
-    # Use a name ignored by the existing RH-Storage scanner.
-    # It also cannot be mistaken for a supported media extension.
-    fd, temporary_name = tempfile.mkstemp(
-        prefix=".rh-tmp-plex-",
-        dir=destination.parent,
-    )
-
-    temporary = Path(temporary_name)
+    # Hash the source independently of the copy stream. A faulty read during
+    # copying must not become the reference digest for the published file.
+    source_digest = _digest(source)
+    if _identity(_regular(source)) != _identity(before):
+        raise PlacementError("Source changed while hashing")
 
     try:
-        with os.fdopen(fd, "wb") as output:
-            mode = _regular_file_stat(source).st_mode
+        old = _regular(destination)
+    except FileNotFoundError:
+        old = None
 
-            size, digest = _copy_to_temporary(
-                source,
-                output,
-                mode,
-            )
+    _clear_abandoned_temporaries(destination.parent)
+    descriptor, name = tempfile.mkstemp(prefix=".rh-tmp-plex-", dir=destination.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "wb") as output, source.open("rb") as input_file:
+            for chunk in iter(lambda: input_file.read(1024 * 1024), b""):
+                output.write(chunk)
+            os.fchmod(output.fileno(), before.st_mode & 0o777)
+            output.flush()
+            os.fsync(output.fileno())
 
-        if size != expected.size:
-            raise PlacementError(
-                "Copied size differs from ready source size"
-            )
-
-        _assert_source(source, expected)
-
-        _verify_destination(
-            temporary,
-            size,
-            digest,
-        )
-
-        # Do not overwrite a destination that changed while we copied.
-        if _optional_fingerprint(destination) != original:
-            raise PlacementError(
-                "Destination changed during placement"
-            )
-
-        _assert_source(source, expected)
-
-        # On an ordinary filesystem this publishes the new file
-        # atomically. Mergerfs requires additional validation.
-        os.replace(temporary, destination)
-
-        _fsync_directory(destination.parent)
-
-        _verify_destination(
-            destination,
-            size,
-            digest,
-        )
-
-        _assert_source(source, expected)
-
-        return PlacementReceipt(
-            source=source,
-            destination=destination,
-            source_fingerprint=expected,
-            size=size,
-            sha256=digest,
-            replaced_existing=original is not None,
-            reused_existing=False,
-        )
-
-    finally:
+        _require_unchanged_source(source, before, ready)
+        if _regular(temporary).st_size != before.st_size or _digest(temporary) != source_digest:
+            raise PlacementError("Checksum mismatch")
+        _require_unchanged_source(source, before, ready)
+        _reject_incomplete_companions(source)
         try:
-            temporary.unlink()
+            current = _regular(destination)
         except FileNotFoundError:
-            pass
+            current = None
+        if (None if current is None else _identity(current)) != (None if old is None else _identity(old)):
+            raise PlacementError("Destination changed while copying")
+        # An interrupted publication may already be visible. Verify this
+        # version once after copying, then retain the published inode.
+        if current is not None and current.st_size == before.st_size:
+            current_digest = _digest(destination)
+            if _identity(_regular(destination)) != _identity(current):
+                raise PlacementError("Destination changed while verifying")
+            if current_digest == source_digest:
+                _require_unchanged_source(source, before, ready)
+                _reject_incomplete_companions(source)
+                return Placement(
+                    source, destination, before.st_size, source_digest,
+                    False, True, datetime.now(timezone.utc), _identity(before),
+                )
+        _require_unchanged_source(source, before, ready)
+        _reject_incomplete_companions(source)
+        try:
+            latest = _regular(destination)
+        except FileNotFoundError:
+            latest = None
+        if (None if latest is None else _identity(latest)) != (None if current is None else _identity(current)):
+            raise PlacementError("Destination changed before publication")
+        os.replace(temporary, destination)
+        _sync_directory(destination.parent)
+        return Placement(source, destination, before.st_size, source_digest,
+                         old is not None, False, datetime.now(timezone.utc), _identity(before))
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
-def remove_staged_source(
-    receipt: PlacementReceipt,
-) -> bool:
-    """Remove a staging copy after its placement receipt is durable.
-
-    Returns False if the source was already removed.
-    Never removes a changed source or an unverified destination.
-    """
-
-    if receipt.source.resolve() == receipt.destination.resolve():
-        raise PlacementError(
-            "Source and destination are the same path"
-        )
-
-    _verify_destination(
-        receipt.destination,
-        receipt.size,
-        receipt.sha256,
-    )
-
+def remove_staged_source(placement: Placement) -> bool:
+    """Clean up only the source version represented by a committed row."""
+    _reject_incomplete_companions(placement.source)
     try:
-        current = _fingerprint(receipt.source)
+        source = _regular(placement.source)
     except FileNotFoundError:
         return False
-
-    if current != receipt.source_fingerprint:
-        raise PlacementError(
-            "Staging source changed after placement"
-        )
-
-    _assert_source(
-        receipt.source,
-        receipt.source_fingerprint,
-    )
-
-    receipt.source.unlink()
-
-    if _optional_fingerprint(receipt.source) is not None:
-        raise PlacementError(
-            "Staging source still exists after removal"
-        )
-
-    _fsync_directory(receipt.source.parent)
-
+    if source.st_size != placement.size:
+        raise PlacementError("Staged source changed after placement")
+    if placement.source_identity is not None:
+        if _identity(source) != placement.source_identity:
+            raise PlacementError("Staged source changed after placement")
+    elif _digest(placement.source) != placement.sha256:
+        raise PlacementError("Staged source changed after placement")
+    # A later placement may have replaced the destination. The database row
+    # still authorizes cleanup of this exact staged content.
+    if _identity(_regular(placement.source)) != _identity(source):
+        raise PlacementError("Staged source changed during cleanup")
+    placement.source.unlink()
+    _sync_directory(placement.source.parent)
     return True
 
 
-def verify_published_media(receipt: PlacementReceipt) -> None:
-    """Reverify a published destination without modifying files."""
+def recover_recorded_source(
+    source: Path, destination: Path, size: int, digest: str,
+    *, ready: FileObservation | None = None,
+):
+    """Return a committed placement for an unchanged staged source.
 
-    _verify_destination(
-        receipt.destination,
-        receipt.size,
-        receipt.sha256,
-    )
+    None means the staged file is a new version. A changed destination means
+    the old version must remain staged for explicit reconciliation.
+    """
+    info = _regular(source)
+    _require_ready_source(source, info, ready)
+    if info.st_size != size or _digest(source) != digest:
+        return None
+    if _identity(_regular(source)) != _identity(info):
+        raise PlacementError("Source changed during recovery")
+    try:
+        published = _regular(destination)
+    except FileNotFoundError:
+        raise PlacementError("Previously placed destination is missing")
+    if published.st_size != size or _digest(destination) != digest:
+        raise PlacementError("Previously placed destination changed")
+    if _identity(_regular(destination)) != _identity(published):
+        raise PlacementError("Destination changed during recovery")
+    _reject_incomplete_companions(source)
+    return Placement(source, destination, size, digest, False, True,
+                     datetime.now(timezone.utc), _identity(info))

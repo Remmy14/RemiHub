@@ -24,7 +24,6 @@ from backend.services.plex_library import (
 from backend.services.plex_naming import media_relative_path
 
 from backend.services.plex_readiness import (
-    FileFingerprint,
     FileObservation,
     SubmissionEvidence,
     SubmissionMode,
@@ -32,8 +31,9 @@ from backend.services.plex_readiness import (
 )
 
 from backend.services.plex_placement import (
-    PlacementReceipt,
     publish_media,
+    PlacementError,
+    recover_recorded_source,
     remove_staged_source,
 )
 
@@ -51,6 +51,7 @@ class ScanResult:
     root: Path
     root_exists: bool
     items: tuple[ProcessingItem, ...]
+    placement_recorded: bool = False
 
     @property
     def placed(self) -> tuple[ProcessingItem, ...]:
@@ -181,47 +182,25 @@ def _prepare_destination(
 
 
 class MediaProcessor:
-    """Scan and place media using independent receipt storage.
-
-    Receipt callbacks must not depend on dashboard availability.
-    save_receipt must make the receipt durable before returning.
-
-    confirm_storage is supplied by the runtime integration and
-    must verify the applicable storage guarantees before cleanup.
-
-    A single processor instance serializes scans. Runtime
-    integration must prevent concurrent processor instances.
-    """
+    """Scan isolated staging roots and record each published file."""
 
     def __init__(
         self,
         paths: PlexPaths,
         *,
-        load_receipt: Callable[
-            [Path, FileFingerprint],
-            PlacementReceipt | None,
-        ],
-        save_receipt: Callable[
-            [PlacementReceipt], None
-        ],
-        confirm_storage: Callable[
-            [PlacementReceipt], None
-        ],
+        record_placement: Callable,
+        prior_placement: Callable | None = None,
+        destination_owner: Callable | None = None,
         stability_seconds: float = 30.0,
-        placement_journal=None,
     ):
         self.paths = paths
-        self.load_receipt = load_receipt
-        self.save_receipt = save_receipt
-        self.confirm_storage = confirm_storage
+        self.record_placement = record_placement
+        self.prior_placement = prior_placement or (lambda source: None)
+        self.destination_owner = destination_owner or (lambda sid, destination, source: None)
         self.stability_seconds = stability_seconds
-        self.placement_journal = placement_journal
-
         self._lock = threading.Lock()
-
         self._observations: dict[
-            tuple[str, UUID | None],
-            dict[Path, FileObservation],
+            tuple[str, UUID | None], dict[Path, FileObservation]
         ] = {}
 
     def scan(
@@ -308,6 +287,15 @@ class MediaProcessor:
         )
 
         items = []
+        placement_recorded = False
+        destination_sources: dict[Path, list[Path]] = {}
+        for source in files:
+            if classify_file(source) is FileKind.MEDIA:
+                try:
+                    destination = self.paths.media_root / media_relative_path(library, source)
+                    destination_sources.setdefault(destination, []).append(source)
+                except ValueError:
+                    pass
 
         for source in files:
             kind = classify_file(source)
@@ -380,56 +368,33 @@ class MediaProcessor:
                     )
                     continue
 
-                fingerprint = (
-                    readiness.observation.fingerprint
-                )
-
                 destination = _prepare_destination(
-                    self.paths,
-                    library,
-                    source,
+                    self.paths, library, source,
                 )
-
-                if self.placement_journal is not None:
-                    self.placement_journal.process(
-                        source, destination, expected=fingerprint,
+                if len(destination_sources.get(destination, ())) > 1:
+                    raise PlacementError("Multiple staged files share a library destination")
+                if submission_id is not None:
+                    owner = self.destination_owner(submission_id, destination, source)
+                    if owner is not None:
+                        raise PlacementError("Library destination already belongs to another submission file")
+                prior = self.prior_placement(source)
+                if prior is not None and prior[0] != destination:
+                    raise PlacementError("Recorded destination changed")
+                placement = (
+                    recover_recorded_source(
+                        source, destination, prior[1], prior[2],
+                        ready=readiness.observation,
                     )
-                else:
-                    receipt = self.load_receipt(
-                        source,
-                        fingerprint,
+                    if prior is not None else None
+                )
+                if placement is None:
+                    placement = publish_media(
+                        source, destination, ready=readiness.observation,
                     )
-
-                    if receipt is not None:
-                        if (
-                            receipt.source != source
-                            or receipt.destination != destination
-                            or receipt.source_fingerprint
-                            != fingerprint
-                        ):
-                            raise RuntimeError(
-                                "Existing receipt does not match source"
-                            )
-
-                        # Do not republish an old staging copy after
-                        # a newer placement may have replaced it.
-
-                        self.confirm_storage(receipt)
-
-                    else:
-                        receipt = publish_media(
-                            source,
-                            destination,
-                            expected=fingerprint,
-                        )
-
-                        self.confirm_storage(receipt)
-
-                        # A failed receipt write must leave the
-                        # staging copy intact for recovery.
-                        self.save_receipt(receipt)
-
-                    remove_staged_source(receipt)
+                # Commit while the source is still available for crash recovery.
+                self.record_placement(placement)
+                placement_recorded = True
+                remove_staged_source(placement)
 
                 observations.pop(source, None)
 
@@ -437,7 +402,7 @@ class MediaProcessor:
                     ProcessingItem(
                         source,
                         "placed",
-                        "Placement verified; staging copy removed",
+                        "Placement recorded; staging copy removed",
                         destination,
                     )
                 )
@@ -459,6 +424,7 @@ class MediaProcessor:
             root,
             True,
             tuple(items),
+            placement_recorded,
         )
 
 

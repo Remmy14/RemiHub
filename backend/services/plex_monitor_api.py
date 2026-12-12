@@ -5,6 +5,7 @@ JD2 mutation, or progress-event persistence.
 """
 
 from backend.services.plex_jd2_evidence import observe_submission
+from backend.services.plex_library import FileKind, classify_file
 from backend.services.plex_submission import submit_download
 
 
@@ -215,7 +216,10 @@ class MonitorAPI:
                 submission.known_download_ids
             ),
             "expected_archive_media": (
-                len(submission.archive_media_paths)
+                sum(
+                    classify_file(path) is FileKind.MEDIA
+                    for path in submission.archive_media_paths
+                )
                 if submission.archive_media_paths is not None
                 else None
             ),

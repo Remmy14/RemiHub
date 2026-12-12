@@ -6,19 +6,18 @@ import tempfile
 import unittest
 
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock
 from uuid import uuid4
 
 from backend.services.plex_jd2_evidence import JobSnapshot
 from backend.services.plex_library import PlexPaths
-from backend.services.plex_placement import PlacementReceipt
+from backend.services.plex_placement import Placement
 from backend.services.plex_readiness import (
-    FileFingerprint,
     SubmissionEvidence,
     SubmissionMode,
 )
-from backend.services.plex_receipts import ReceiptStore
 from backend.services.plex_repository import (
     PlexRepository,
     RepositoryError,
@@ -43,20 +42,11 @@ MIGRATIONS = (
 
 
 def make_receipt(source, destination):
-    return PlacementReceipt(
-        source=source,
-        destination=destination,
-        source_fingerprint=FileFingerprint(
-            device=1,
-            inode=2,
-            size=5,
-            modified_ns=3,
-            changed_ns=4,
-        ),
-        size=5,
+    return Placement(
+        source=source, destination=destination, size=5,
         sha256=hashlib.sha256(b"media").hexdigest(),
-        replaced_existing=False,
-        reused_existing=False,
+        replaced_existing=False, reused_existing=False,
+        placed_at=datetime.now(timezone.utc),
     )
 
 
@@ -107,24 +97,12 @@ class RepositoryUnitTests(unittest.TestCase):
                 Path("/test/Temp/Movies/../TV/Example.mkv"),
             )
 
-    def test_receipt_identity_matches_local_store(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-
-            receipt = make_receipt(
-                root / "Source.mkv",
-                root / "Destination.mkv",
-            )
-
-            store = ReceiptStore(root / "receipts")
-            store.save(receipt)
-
-            file = next(store.root.glob("*.json"))
-
-            self.assertEqual(
-                file.stem,
-                placement_id(receipt),
-            )
+    def test_placement_identity_is_stable_for_one_publication(self):
+        placement = make_receipt(Path("/test/source"), Path("/test/dest"))
+        self.assertEqual(placement_id(placement), placement_id(placement))
+        self.assertNotEqual(placement_id(placement), placement_id(replace(placement, sha256="0" * 64)))
+        repeated_content = make_receipt(placement.source, placement.destination)
+        self.assertNotEqual(placement_id(placement), placement_id(repeated_content))
 
     def test_transaction_commits_and_releases_connection(self):
         conn = Mock()
@@ -348,10 +326,7 @@ class RepositoryPostgresTests(unittest.TestCase):
             )
         )
 
-        cls.execute_sql(
-            (MIGRATIONS / "0040_plex_redesign.up.sql")
-            .read_text()
-        )
+        cls.execute_sql((MIGRATIONS / "0040_plex_redesign.up.sql").read_text())
 
     @classmethod
     def connect(cls):
@@ -556,6 +531,24 @@ class RepositoryPostgresTests(unittest.TestCase):
             self.repo.record_placement(receipt)
         )
 
+    def test_new_placement_keeps_actual_time_and_no_fingerprint(self):
+        self.seed_accepted()
+        placement = self.managed_receipt()
+        self.assertTrue(self.repo.record_placement(placement))
+        conn = self.connect()
+        try:
+            with conn, conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT recorded_at, source_fingerprint FROM public.plex_v2_placements WHERE receipt_id = %s",
+                    (placement_id(placement),),
+                )
+                self.assertEqual(
+                    cursor.fetchone(),
+                    (placement.placed_at, {"not_recorded": True}),
+                )
+        finally:
+            conn.close()
+
     def test_manual_receipt_requires_no_submission(self):
         receipt = make_receipt(
             Path("/test/Temp/Movies/Example.2026.mkv"),
@@ -564,6 +557,52 @@ class RepositoryPostgresTests(unittest.TestCase):
 
         self.assertTrue(
             self.repo.record_placement(receipt)
+        )
+
+    def test_manual_a_b_a_publications_keep_history_and_latest_state(self):
+        source = Path("/test/Temp/Movies/Example.2026.mkv")
+        destination = Path("/test/Movies/Example (2026).mkv")
+        first = make_receipt(source, destination)
+        second = replace(
+            make_receipt(source, destination),
+            sha256=hashlib.sha256(b"other").hexdigest(),
+            placed_at=first.placed_at + timedelta(seconds=1),
+            replaced_existing=True,
+        )
+        third = replace(
+            make_receipt(source, destination),
+            placed_at=first.placed_at + timedelta(seconds=2),
+            replaced_existing=True,
+        )
+
+        self.assertTrue(self.repo.record_placement(first))
+        self.assertTrue(self.repo.record_placement(second))
+        self.assertTrue(self.repo.record_placement(third))
+        self.assertFalse(self.repo.record_placement(third))
+        self.assertFalse(self.repo.record_placement(replace(
+            third, reused_existing=True, replaced_existing=False,
+            placed_at=first.placed_at + timedelta(seconds=3),
+        )))
+
+        conn = self.connect()
+        try:
+            with conn, conn.cursor() as cursor:
+                cursor.execute(
+                    """SELECT sha256, recorded_at, replaced_existing
+                       FROM public.plex_v2_placements
+                       WHERE source_path = %s ORDER BY recorded_at""",
+                    (str(source),),
+                )
+                self.assertEqual(cursor.fetchall(), [
+                    (first.sha256, first.placed_at, False),
+                    (second.sha256, second.placed_at, True),
+                    (third.sha256, third.placed_at, True),
+                ])
+        finally:
+            conn.close()
+        self.assertEqual(
+            self.repo.prior_placement(source),
+            (destination, third.size, third.sha256),
         )
 
     def test_unknown_submission_not_adopted(self):
@@ -584,8 +623,7 @@ class RepositoryPostgresTests(unittest.TestCase):
             sha256="0" * 64,
         )
 
-        with self.assertRaises(RepositoryError):
-            self.repo.record_placement(conflict)
+        self.assertTrue(self.repo.record_placement(conflict))
 
     def test_migration_can_roll_back_and_reapply(self):
         # This cluster is private and contains synthetic data only.
@@ -626,10 +664,7 @@ class RepositoryPostgresTests(unittest.TestCase):
                 conn.close()
 
         finally:
-            self.execute_sql(
-                (MIGRATIONS / "0040_plex_redesign.up.sql")
-                .read_text()
-            )
+            self.execute_sql((MIGRATIONS / "0040_plex_redesign.up.sql").read_text())
 
             self.execute_sql(
                 "DROP TABLE public.legacy_plex_fixture"
@@ -689,7 +724,7 @@ class RepositoryPostgresTests(unittest.TestCase):
         return prepare_completion(
             self.repo.get(self.submission_id),
             snapshot,
-            [self.managed_receipt()],
+            {self.managed_receipt().source: self.managed_receipt().destination},
         )
 
     def history_ids(self):

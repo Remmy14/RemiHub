@@ -169,6 +169,8 @@ def classify_file(path: str | Path) -> FileKind:
         return FileKind.ARCHIVE
 
     if suffix in MEDIA_EXTENSIONS:
+        if any(marker in name for marker in (".sample.", "-sample.", "_sample.")):
+            return FileKind.DISCARD
         return FileKind.MEDIA
 
     if suffix in DISCARD_EXTENSIONS:

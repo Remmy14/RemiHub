@@ -30,14 +30,7 @@ from backend.services.plex_library import LIBRARIES
 from backend.services.plex_processor import MediaProcessor
 
 from backend.services.plex_readiness import SubmissionMode
-
-from backend.services.plex_receipts import ReceiptStore
-
-from backend.services.plex_repository import (
-    PlexRepository,
-    placement_id,
-    placement_owner,
-)
+from backend.services.plex_repository import PlexRepository
 
 
 @dataclass(frozen=True)
@@ -53,7 +46,6 @@ class RuntimeReport:
     scopes_scanned: int = 0
     media_placed: int = 0
     submissions_completed: int = 0
-    receipts_imported: int = 0
     libraries_updated: tuple[str, ...] = ()
     issues: tuple[RuntimeIssue, ...] = ()
 
@@ -70,7 +62,6 @@ class PlexRuntime:
     def __init__(
         self,
         processor: MediaProcessor,
-        receipts: ReceiptStore,
         repository: PlexRepository,
         *,
         guard_storage: Callable[[], None],
@@ -83,7 +74,6 @@ class PlexRuntime:
         reconcile_pending=None,
     ):
         self.processor = processor
-        self.receipts = receipts
         self.repository = repository
 
         self.guard_storage = guard_storage
@@ -105,10 +95,8 @@ class PlexRuntime:
             tuple[int, frozenset[int]],
         ] = {}
 
-        # These are optimizations, not durable history.
-        # Receipt storage remains the recovery source.
-        self._imported: set[str] = set()
-        self._scanned: set[str] = set()
+        self._pending_scans: set[str] = set()
+        self._recovered_scans = False
 
     def run_once(
         self,
@@ -129,7 +117,6 @@ class PlexRuntime:
         scopes_scanned = 0
         media_placed = 0
         submissions_completed = 0
-        receipts_imported = 0
         libraries_updated = []
 
         def issue(stage, scope, exc):
@@ -149,17 +136,6 @@ class PlexRuntime:
                 return RuntimeReport(paused=True)
 
             self.guard_storage()
-
-            journal = getattr(
-                self.processor,
-                "placement_journal",
-                None,
-            )
-
-            if journal is not None:
-                # Finish any interrupted cleanup before a
-                # submission directory can be removed.
-                journal.recover_finished()
 
         except Exception as exc:
             self._previous.clear()
@@ -185,6 +161,8 @@ class PlexRuntime:
 
                     scopes_scanned += 1
                     media_placed += len(result.placed)
+                    if result.placement_recorded:
+                        self._pending_scans.add(library)
 
                     for _ in result.errors:
                         issues.append(
@@ -195,11 +173,7 @@ class PlexRuntime:
                             )
                         )
 
-                    if (
-                        result.root_exists
-                        and not result.errors
-                        and self._journal_allows_cleanup()
-                    ):
+                    if result.root_exists:
                         self.manual_staging_guard()
                         cleanup = self.processor.cleanup(
                             library
@@ -355,7 +329,7 @@ class PlexRuntime:
                     manifest = ensure_archive_inventory(
                         submission,
                         snapshot,
-                        self.receipts.iter_receipts(),
+                        self.repository.placement_sources(sid),
                         self.repository,
                     )
 
@@ -373,6 +347,8 @@ class PlexRuntime:
 
                 scopes_scanned += 1
                 media_placed += len(result.placed)
+                if result.placement_recorded:
+                    self._pending_scans.add(submission.library)
 
                 for _ in result.errors:
                     issues.append(
@@ -385,7 +361,6 @@ class PlexRuntime:
 
                 if (
                     self.completion_enabled
-                    and not result.errors
                     and snapshot.evidence.all_downloads_complete
                     and snapshot.evidence.discovery_complete
                     and snapshot.evidence.extraction_active is False
@@ -424,67 +399,24 @@ class PlexRuntime:
             except Exception as exc:
                 issue("pending_removals", "runtime", exc)
 
-        # Synchronize durable receipts and independently schedule
-        # Plex scans. Failure of either consumer must not prevent
-        # the other from making progress.
+        # The placement table is durable; one scan per occupied library on
+        # startup recovers a write interrupted before its Plex update.
+        if not self._recovered_scans:
+            try:
+                self._pending_scans.update(self.repository.libraries_with_placements())
+                self._recovered_scans = True
+            except Exception as exc:
+                issue("plex_scan_recovery", "runtime", exc)
 
-        pending_scans: dict[str, set[str]] = {}
-
-        try:
-            for receipt in self.receipts.iter_receipts():
-
-                try:
-                    identity = placement_id(receipt)
-
-                    library, _ = placement_owner(
-                        self.processor.paths,
-                        receipt.source,
-                    )
-
-                except Exception as exc:
-                    issue("receipt_identity", "runtime", exc)
-                    continue
-
-                if identity not in self._scanned:
-                    pending_scans.setdefault(
-                        library, set()
-                    ).add(identity)
-
-                if identity in self._imported:
-                    continue
-
-                try:
-                    inserted = (
-                        self.repository.record_placement(
-                            receipt
-                        )
-                    )
-
-                    self._imported.add(identity)
-                    receipts_imported += int(inserted)
-
-                except Exception as exc:
-                    issue(
-                        "receipt_import",
-                        identity,
-                        exc,
-                    )
-
-        except Exception as exc:
-            issue("receipt_enumeration", "runtime", exc)
-
-        for library, identities in pending_scans.items():
-
+        # A successful DB write schedules a Plex scan. Scan failures do not
+        # prevent further placement or completion; retry on the next cycle.
+        pending_scans = set(self._pending_scans)
+        for library in pending_scans:
             try:
                 self.guard_storage()
-
-                self.update_library(
-                    LIBRARIES[library].plex_section
-                )
-
-                self._scanned.update(identities)
+                self.update_library(LIBRARIES[library].plex_section)
+                self._pending_scans.remove(library)
                 libraries_updated.append(library)
-
             except Exception as exc:
                 issue("plex_scan", library, exc)
 
@@ -492,23 +424,10 @@ class PlexRuntime:
             scopes_scanned=scopes_scanned,
             media_placed=media_placed,
             submissions_completed=submissions_completed,
-            receipts_imported=receipts_imported,
             libraries_updated=tuple(libraries_updated),
             issues=tuple(issues),
         )
 
-
-    def _journal_allows_cleanup(self):
-        journal = getattr(
-            self.processor,
-            "placement_journal",
-            None,
-        )
-
-        return (
-            journal is None
-            or journal.recover_finished()
-        )
 
     def _complete(self, submission, previous) -> bool:
         """Refresh terminal evidence before cleanup and completion."""
@@ -527,8 +446,8 @@ class PlexRuntime:
             previously_archive=submission.contains_archives,
         )
 
-        receipts = tuple(
-            self.receipts.iter_receipts()
+        placed_destinations = self.repository.placement_destinations(
+            submission.submission_id
         )
 
         archive_outputs = None
@@ -537,7 +456,7 @@ class PlexRuntime:
             manifest = ensure_archive_inventory(
                 submission,
                 fresh,
-                receipts,
+                frozenset(placed_destinations),
                 self.repository,
             )
 
@@ -548,16 +467,11 @@ class PlexRuntime:
         plan = prepare_completion(
             submission,
             fresh,
-            receipts,
+            placed_destinations,
             archive_outputs=archive_outputs,
         )
 
         self.guard_storage()
-
-        if not self._journal_allows_cleanup():
-            raise CompletionBlocked(
-                "Placement recovery is outstanding"
-            )
 
         cleanup = self.processor.cleanup(
             submission.library,
@@ -583,5 +497,4 @@ class PlexRuntime:
             plan,
             self.repository,
             guard_storage=self.guard_storage,
-            confirm_storage=self.processor.confirm_storage,
         )
