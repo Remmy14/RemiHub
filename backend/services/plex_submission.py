@@ -73,6 +73,7 @@ def submit_download(
     paths: PlexPaths,
     record_pending: Callable[[Submission], None],
     record_outcome: Callable[[SubmissionResult], None],
+    archive_password: str | None = None,
 ) -> SubmissionResult:
     """Persist intent before JD2 submission; never automatically retry.
 
@@ -146,12 +147,17 @@ def submit_download(
     job_id = None
 
     try:
+        password_option = (
+            {"archive_password": archive_password}
+            if archive_password else {}
+        )
         job_id = jd2.add_links(
             "\n".join(submission.urls),
             str(submission.destination),
             submission.library,
             package_name=submission.package_name,
             overwrite_packagizer_rules=True,
+            **password_option,
         )
 
         result = SubmissionResult(

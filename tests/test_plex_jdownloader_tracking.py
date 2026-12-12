@@ -139,7 +139,16 @@ class JDownloaderClientTests(unittest.TestCase):
         self.assertEqual(kwargs["json"]["params"][0]["packageName"],
                          "RemiHub Automated Download - TV")
         self.assertEqual(kwargs["json"]["params"][0]["destinationFolder"], "/mnt/plex-pool/Temp/TV")
+        self.assertNotIn("extractPassword", kwargs["json"]["params"][0])
         self.assertFalse(kwargs["allow_redirects"])
+
+    def test_submission_password_is_sent_unchanged_in_add_links_payload(self):
+        password = "  spaced Unicode café:$\\\"  "
+        with patch.object(jd2, "_call", return_value={"id": 42}) as call:
+            jd2.add_links("https://example.test/file", "/tmp", "TV",
+                          archive_password=password)
+        self.assertEqual(call.call_args.args[0], "linkgrabberv2/addLinks")
+        self.assertEqual(call.call_args.args[1]["extractPassword"], password)
 
     def test_redirect_is_rejected_without_following(self):
         response = Mock(status_code=302)
@@ -190,6 +199,25 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual([item["jd2_job_id"] for item in result["requests"]], [101, 202])
         self.assertEqual(write.call_count, 4)
         self.assertEqual(add_links.call_args_list[1].args[0], "https://two.test")
+
+    @patch.object(plex_service, "_execute_write")
+    @patch.object(plex_service.jd2, "add_links", side_effect=[101, 202])
+    def test_legacy_submission_passes_password_to_each_job_without_storing_it(self, add_links, write):
+        password = "  Keep This Exact  "
+        request = plex_service.DownloadRequest(
+            url="https://one.test\nhttps://two.test", name="Show",
+            category="TV", archive_password=password,
+        )
+
+        result = plex_service.submit_downloads(request)
+
+        self.assertEqual(add_links.call_count, 2)
+        for call in add_links.call_args_list:
+            self.assertEqual(call.kwargs["archive_password"], password)
+        for call in write.call_args_list:
+            self.assertNotIn(password, repr(call.args))
+        self.assertNotIn(password, repr(result))
+        self.assertNotIn(password, repr(request))
 
     @patch.object(plex_service, "_execute_write")
     @patch.object(plex_service.jd2, "add_links", side_effect=[101, jd2.JDownloaderError("timeout", ambiguous=True)])

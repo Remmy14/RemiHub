@@ -7,11 +7,94 @@ from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 
-from backend.routers import plex
+from backend.routers import plex, plex_v2
 from backend.services.plex_service import DownloadRequest
 
 
 class PlexRouterCompatibilityTests(unittest.TestCase):
+
+    def test_malformed_password_is_redacted_from_both_endpoint_errors(self):
+        api = Mock()
+        secret = "private archive secret"
+        for model, endpoint, body in (
+            (plex_v2.CreateSubmission, lambda request: plex_v2.create_submission(request, api), {
+                "urls": "https://example.invalid/movie.mkv", "library": "Movies", "name": "Example",
+            }),
+            (DownloadRequest, plex.add_download, {
+                "url": "https://example.invalid/movie.mkv", "category": "Movies", "name": "Example",
+            }),
+        ):
+            with self.subTest(model=model.__name__):
+                request = model.model_validate({
+                    **body, "archive_password": {"value": secret},
+                })
+                with self.assertRaises(HTTPException) as caught:
+                    endpoint(request)
+                self.assertEqual(caught.exception.status_code, 422)
+                self.assertEqual(caught.exception.detail, "Invalid archive password")
+                self.assertNotIn(secret, repr(request))
+
+        api.create_submission.assert_not_called()
+
+    def test_malformed_password_is_redacted_with_other_validation_errors(self):
+        for model, body in (
+            (plex_v2.CreateSubmission, {
+                "urls": "https://example.invalid/movie.mkv", "library": "Movies", "name": "",
+            }),
+            (DownloadRequest, {
+                "url": {"value": "invalid"}, "category": "Movies", "name": "Example",
+            }),
+        ):
+            with self.subTest(model=model.__name__):
+                with self.assertRaises(ValueError) as caught:
+                    model.model_validate({
+                        **body, "archive_password": {"value": "private archive secret"},
+                    })
+                self.assertNotIn("private archive secret", repr(caught.exception.errors()))
+
+    @patch("backend.services.plex_worker_mode.v2_submission_enabled", return_value=True)
+    def test_v2_endpoint_forwards_password_without_echoing_it(self, _enabled):
+        password = " Exact PASSWORD with spaces "
+        api = Mock()
+        api.create_submission.return_value = {
+            "id": "6dbf95a6-2b4f-4c0c-9c50-01da15077b07",
+            "job_id": "123",
+            "outcome": "succeeded",
+            "message": "Accepted",
+        }
+        request = plex_v2.CreateSubmission(
+            urls="https://example.invalid/movie.mkv",
+            library="Movies", name="Example", archive_password=password,
+        )
+
+        result = plex_v2.create_submission(request, api)
+
+        self.assertEqual(api.create_submission.call_args.kwargs["archive_password"], password)
+        self.assertNotIn(password, repr(request))
+        self.assertNotIn(password, repr(result))
+
+    @patch.dict(os.environ, {
+        "REMIHUB_PLEX_V2_ENABLED": "1",
+        "REMIHUB_PLEX_V2_ACCEPT_SUBMISSIONS": "1",
+    })
+    @patch("backend.routers.plex_v2.get_monitor_api")
+    @patch("backend.services.plex_worker_mode.worker_mode", return_value="v2")
+    def test_legacy_endpoint_forwards_password_in_v2_mode(self, _mode, get_api):
+        api = Mock()
+        api.create_submission.return_value = {
+            "id": "6dbf95a6-2b4f-4c0c-9c50-01da15077b07",
+            "job_id": "123", "outcome": "succeeded", "message": "Accepted",
+        }
+        get_api.return_value = api
+        password = "  keep whitespace  "
+
+        response = plex.add_download(DownloadRequest(
+            url="https://example.invalid/movie.mkv",
+            category="Movies", name="Example", archive_password=password,
+        ))
+
+        self.assertEqual(api.create_submission.call_args.kwargs["archive_password"], password)
+        self.assertNotIn(password, response.body.decode())
 
     @patch.dict(os.environ, {
         "REMIHUB_PLEX_V2_ENABLED": "1",

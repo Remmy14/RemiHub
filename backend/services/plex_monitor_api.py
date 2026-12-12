@@ -393,7 +393,12 @@ class MonitorAPI:
         urls,
         library,
         name,
+        archive_password=None,
     ):
+        password_option = (
+            {"archive_password": archive_password}
+            if archive_password else {}
+        )
         result = self.submit(
             urls,
             library,
@@ -401,6 +406,7 @@ class MonitorAPI:
             paths=self.repository.paths,
             record_pending=self.repository.record_pending,
             record_outcome=self.repository.record_outcome,
+            **password_option,
         )
 
         return {

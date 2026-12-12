@@ -486,6 +486,20 @@ class MonitorAPITests(unittest.TestCase):
             record_outcome=self.repo.record_outcome,
         )
 
+    def test_submission_passes_password_without_returning_it(self):
+        password = "  Secret VALUE  "
+        self.submit.return_value = SubmissionResult(
+            self.sid, 42, "succeeded", "Accepted",
+        )
+
+        result = self.api.create_submission(
+            urls="https://example.test/download",
+            library="TV", name="Example", archive_password=password,
+        )
+
+        self.assertEqual(self.submit.call_args.kwargs["archive_password"], password)
+        self.assertNotIn(password, repr(result))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -88,6 +88,7 @@ def add_links(
     url: str, destination: str, category: str, *,
     package_name: str | None = None,
     overwrite_packagizer_rules: bool = False,
+    archive_password: str | None = None,
 ) -> int:
     payload = {
         "links": url,
@@ -101,6 +102,8 @@ def add_links(
     }
     if overwrite_packagizer_rules:
         payload["overwritePackagizerRules"] = True
+    if archive_password:
+        payload["extractPassword"] = archive_password
 
     data = _call("linkgrabberv2/addLinks", payload)
     job_id = next((data[key] for key in ("id", "jobID", "jobId") if key in data), None) if isinstance(data, dict) else data

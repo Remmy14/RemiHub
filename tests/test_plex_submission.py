@@ -36,6 +36,7 @@ class SubmissionTests(unittest.TestCase):
         self,
         urls="https://example.test/file",
         library="TV",
+        archive_password=None,
     ):
         return submit_download(
             urls,
@@ -44,6 +45,7 @@ class SubmissionTests(unittest.TestCase):
             paths=self.paths,
             record_pending=self.pending,
             record_outcome=self.outcome,
+            archive_password=archive_password,
         )
 
     def test_persist_before_call_and_save_confirmed_job(self):
@@ -93,6 +95,22 @@ class SubmissionTests(unittest.TestCase):
         self.assertTrue(payload["assignJobID"])
         self.assertTrue(payload["autostart"])
         self.assertIs(payload["overwritePackagizerRules"], True)
+        self.assertNotIn("extractPassword", payload)
+
+    def test_archive_password_reaches_jd2_without_persistence_or_response(self):
+        password = "  mixed Case:$\\\" unicode café  "
+        with patch.object(jd2, "_call", return_value={"id": 42}) as api:
+            result = self.submit(archive_password=password)
+
+        self.assertEqual(api.call_args.args[1]["extractPassword"], password)
+        self.assertNotIn(password, repr(self.pending.call_args.args[0]))
+        self.assertNotIn(password, repr(result))
+        self.assertNotIn(password, repr(self.outcome.call_args))
+
+    def test_empty_archive_password_keeps_existing_jd2_payload(self):
+        with patch.object(jd2, "_call", return_value={"id": 42}) as api:
+            self.submit(archive_password="")
+        self.assertNotIn("extractPassword", api.call_args.args[1])
 
     def test_multiline_submission_uses_one_uuid_and_one_job(self):
         with patch.object(

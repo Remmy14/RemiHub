@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from backend.services import jdownloader_api_service as jd2
 
 # 3rd Party Imports
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, SkipValidation
 
 CRAWLJOB_DIR = Path(os.getenv("REMHUB_CRAWLJOB_DIR", "/mnt/plex-pool/Temp/JDownloaderWatch/"))
 CATEGORY_PATHS = {
@@ -58,6 +58,8 @@ class DownloadRequest(BaseModel):
     url: str
     category: str
     name: str
+    # The route checks this type to avoid echoing rejected input in a 422.
+    archive_password: SkipValidation[str | None] = Field(default=None, repr=False)
 
 
 def parse_download_urls(raw_url: str) -> list[str]:
@@ -135,7 +137,14 @@ def submit_downloads(req: DownloadRequest) -> dict:
 
         job_id = None
         try:
-            job_id = jd2.add_links(url, CATEGORY_PATHS[req.category], req.category)
+            password_option = (
+                {"archive_password": req.archive_password}
+                if req.archive_password else {}
+            )
+            job_id = jd2.add_links(
+                url, CATEGORY_PATHS[req.category], req.category,
+                **password_option,
+            )
             outcome, message = "succeeded", "JDownloader confirmed submission"
         except jd2.JDownloaderError as exc:
             outcome = "unknown" if exc.ambiguous else "failed"

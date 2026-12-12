@@ -10,7 +10,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SkipValidation
 
 from backend.core.auth import require_current_principal
 from backend.services.plex_library import PlexPaths
@@ -51,6 +51,8 @@ class CreateSubmission(BaseModel):
     urls: str = Field(min_length=1, max_length=200000)
     library: Literal["Movies", "TV", "Concerts"]
     name: str = Field(min_length=1, max_length=250)
+    # Validate in the endpoint so FastAPI cannot echo rejected input in a 422.
+    archive_password: SkipValidation[str | None] = Field(default=None, repr=False)
 
 
 @router.post(
@@ -61,6 +63,9 @@ def create_submission(
     request: CreateSubmission,
     api: MonitorAPI = Depends(get_monitor_api),
 ):
+    if request.archive_password is not None and not isinstance(request.archive_password, str):
+        raise HTTPException(status_code=422, detail="Invalid archive password")
+
     from backend.services.plex_worker_mode import (
         v2_submission_enabled,
     )
@@ -77,10 +82,15 @@ def create_submission(
         )
 
     try:
+        password_option = (
+            {"archive_password": request.archive_password}
+            if request.archive_password else {}
+        )
         return api.create_submission(
             urls=request.urls,
             library=request.library,
             name=request.name,
+            **password_option,
         )
 
     except ValueError as exc:

@@ -17,6 +17,9 @@ router = APIRouter(prefix="/plex", tags=["Plex"])
 
 @router.post("/addDownload")
 def add_download(req: plex_service.DownloadRequest):
+    if req.archive_password is not None and not isinstance(req.archive_password, str):
+        raise HTTPException(status_code=422, detail="Invalid archive password")
+
     from backend.services.plex_worker_mode import (
         legacy_submission_enabled,
         worker_mode,
@@ -45,10 +48,15 @@ def add_download(req: plex_service.DownloadRequest):
         from backend.routers.plex_v2 import get_monitor_api
 
         try:
+            password_option = (
+                {"archive_password": req.archive_password}
+                if req.archive_password else {}
+            )
             result = get_monitor_api().create_submission(
                 urls=req.url,
                 library=req.category,
                 name=req.name,
+                **password_option,
             )
         except ValueError as exc:
             raise HTTPException(
