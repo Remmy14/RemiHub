@@ -151,6 +151,7 @@ def submit_download(
             str(submission.destination),
             submission.library,
             package_name=submission.package_name,
+            overwrite_packagizer_rules=True,
         )
 
         result = SubmissionResult(

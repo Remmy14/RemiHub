@@ -87,8 +87,9 @@ def _call(path: str, *params):
 def add_links(
     url: str, destination: str, category: str, *,
     package_name: str | None = None,
+    overwrite_packagizer_rules: bool = False,
 ) -> int:
-    data = _call("linkgrabberv2/addLinks", {
+    payload = {
         "links": url,
         "destinationFolder": destination,
         "packageName": (
@@ -97,7 +98,11 @@ def add_links(
         ),
         "autostart": True,
         "assignJobID": True,
-    })
+    }
+    if overwrite_packagizer_rules:
+        payload["overwritePackagizerRules"] = True
+
+    data = _call("linkgrabberv2/addLinks", payload)
     job_id = next((data[key] for key in ("id", "jobID", "jobId") if key in data), None) if isinstance(data, dict) else data
     if not isinstance(job_id, int) or isinstance(job_id, bool) or not 0 < job_id <= 2**63 - 1:
         raise JDownloaderError("JDownloader did not confirm a valid job ID", ambiguous=True)

@@ -92,6 +92,7 @@ class SubmissionTests(unittest.TestCase):
 
         self.assertTrue(payload["assignJobID"])
         self.assertTrue(payload["autostart"])
+        self.assertIs(payload["overwritePackagizerRules"], True)
 
     def test_multiline_submission_uses_one_uuid_and_one_job(self):
         with patch.object(
@@ -266,6 +267,10 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(
             api.call_args.args[1]["packageName"],
             "RemiHub Automated Download - TV",
+        )
+        self.assertNotIn(
+            "overwritePackagizerRules",
+            api.call_args.args[1],
         )
 
 
