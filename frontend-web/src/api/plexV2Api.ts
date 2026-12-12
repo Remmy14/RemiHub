@@ -150,6 +150,7 @@ export const plexV2Api = {
     name: string;
     library: PlexLibrary;
     urls: string;
+    archive_password?: string;
   }) =>
     apiRequest<SubmissionResult>(
       "/plex/v2/submissions",

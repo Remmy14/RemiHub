@@ -631,6 +631,8 @@ function SubmissionForm({
 }) {
   const [name, setName] = useState("");
   const [urls, setUrls] = useState("");
+  const [archivePassword, setArchivePassword] = useState("");
+  const [showArchivePassword, setShowArchivePassword] = useState(false);
   const [library, setLibrary] = useState<PlexLibrary>("Movies");
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState("");
@@ -650,11 +652,14 @@ function SubmissionForm({
         name: name.trim(),
         urls: urls.trim(),
         library,
+        ...(archivePassword ? { archive_password: archivePassword } : {}),
       });
 
       if (result.outcome === "succeeded") {
         setName("");
         setUrls("");
+        setArchivePassword("");
+        setShowArchivePassword(false);
         setMessage("Submission accepted by JDownloader.");
       } else if (result.outcome === "unknown") {
         setUncertain(true);
@@ -729,6 +734,35 @@ function SubmissionForm({
           placeholder="One link per line"
         />
       </label>
+
+      <div className="space-y-1 text-sm">
+        <label htmlFor="plex-archive-password" className="block font-medium">
+          Archive Password (optional)
+        </label>
+        <div className="flex min-w-0 gap-2">
+          <input
+            id="plex-archive-password"
+            type={showArchivePassword ? "text" : "password"}
+            autoComplete="off"
+            value={archivePassword}
+            onChange={event => setArchivePassword(event.target.value)}
+            className="input block min-w-0 flex-1"
+          />
+          <button
+            type="button"
+            className={button}
+            aria-label={showArchivePassword ? "Hide archive password" : "Show archive password"}
+            aria-pressed={showArchivePassword}
+            onClick={() => setShowArchivePassword(value => !value)}
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5">
+              <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z" />
+              <circle cx="12" cy="12" r="3" />
+              {!showArchivePassword && <path d="M3 3 21 21" />}
+            </svg>
+          </button>
+        </div>
+      </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-slate-500">
