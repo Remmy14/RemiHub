@@ -617,3 +617,42 @@ export async function performAgentAction(
   const response = await apiRequest<AgentCardResponse>(path, commonOptions);
   return response.data;
 }
+
+
+export type ManualRelease = {
+  id: string; repository: string; components: string; candidate_ref: string;
+  candidate_commit: string; candidate_tree: string; expected_baseline: string;
+  candidate_digest: string; description: string; provenance: Record<string,string>;
+  requirements: Record<string,unknown>; state: string;
+  validation_evidence: Record<string,unknown>|null; review_evidence: Record<string,unknown>|null;
+  qa_evidence: Record<string,unknown>|null; production_evidence: Record<string,unknown>|null;
+  github_sync_evidence: Record<string,unknown>|null; rollback_evidence: Record<string,unknown>|null;
+  events?: Array<Record<string,unknown>>; authorizations?: Array<Record<string,unknown>>; created_at: string; updated_at: string;
+};
+type ManualResponse = {success:true;data:ManualRelease};
+type ManualListResponse = {success:true;data:ManualRelease[]};
+export async function listManualReleases(): Promise<ManualRelease[]> {
+  return (await apiRequest<ManualListResponse>("/agent/releases")).data;
+}
+export async function submitManualRelease(data: {
+  components:"backend"|"web_portal"|"backend_and_web"; candidate_ref:string;
+  candidate_commit:string; expected_baseline:string; description:string;
+  provenance:Record<string,string>;
+}): Promise<ManualRelease> {
+  return (await apiRequest<ManualResponse>("/agent/releases", {method:"POST",body:JSON.stringify(data)})).data;
+}
+export async function getManualRelease(id:string):Promise<ManualRelease> {
+  return (await apiRequest<ManualResponse>(`/agent/releases/${encodeURIComponent(id)}`)).data;
+}
+export async function authorizeManualReleaseProduction(release:ManualRelease):Promise<void> {
+  await apiRequest(`/agent/releases/${encodeURIComponent(release.id)}/authorize-production`, {
+    method:"POST", body:JSON.stringify({candidate_digest:release.candidate_digest}),
+  });
+}
+
+
+export async function retryManualRelease(id:string):Promise<ManualRelease> {
+  return (await apiRequest<ManualResponse>(`/agent/releases/${encodeURIComponent(id)}/retry`, {
+    method:"POST", body:JSON.stringify({}),
+  })).data;
+}
