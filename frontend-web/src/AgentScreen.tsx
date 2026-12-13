@@ -1219,6 +1219,7 @@ function CardDetail({
 
 export default function AgentScreen() {
   const [activeTab, setActiveTab] = useState<"cards" | "backlog" | "usage" | "statistics">("cards");
+  const tablistRef = useRef<HTMLDivElement>(null);
   const [scrollToPromotedCard, setScrollToPromotedCard] = useState(false);
   const [backlogDirty, setBacklogDirty] = useState(false);
   const [cards, setCards] = useState<AgentCardSummary[]>([]);
@@ -1246,6 +1247,16 @@ export default function AgentScreen() {
     setUsageSummaryVersion(refreshVersion);
   }, []);
   const refreshUsageSummary = useCallback(() => setUsageSummaryRefresh((value) => value + 1), []);
+
+  useLayoutEffect(() => {
+    const tablist = tablistRef.current;
+    const tab = tablist?.querySelector<HTMLElement>(`#agent-tab-${activeTab}`);
+    if (!tablist || !tab) return;
+    const listBounds = tablist.getBoundingClientRect();
+    const tabBounds = tab.getBoundingClientRect();
+    if (tabBounds.left < listBounds.left) tablist.scrollLeft += tabBounds.left - listBounds.left;
+    else if (tabBounds.right > listBounds.right) tablist.scrollLeft += tabBounds.right - listBounds.right;
+  }, [activeTab]);
 
   useLayoutEffect(() => {
     if (activeTab === "cards" && scrollToPromotedCard) {
@@ -1453,11 +1464,11 @@ export default function AgentScreen() {
         </div>
       </div>
 
-      <div role="tablist" aria-label="Agent sections" className="mb-5 flex flex-wrap gap-2 border-b border-slate-300">
+      <div ref={tablistRef} role="tablist" aria-label="Agent sections" className="mb-5 flex min-w-0 flex-nowrap gap-2 overflow-x-auto whitespace-nowrap border-b border-slate-300">
         {(["cards", "backlog", "usage", "statistics"] as const).map((tab) => <button key={tab} id={`agent-tab-${tab}`}
           type="button" role="tab" aria-controls={`agent-panel-${tab}`} aria-selected={activeTab === tab}
           tabIndex={activeTab === tab ? 0 : -1} onClick={() => changeTab(tab)} onKeyDown={onTabKeyDown}
-          className={`rounded-t-md px-4 py-2 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 ${activeTab === tab ? "border-b-2 border-blue-600 bg-white text-blue-800" : "text-slate-600 hover:bg-slate-200"}`}>
+          className={`shrink-0 rounded-t-md px-4 py-2 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 ${activeTab === tab ? "border-b-2 border-blue-600 bg-white text-blue-800" : "text-slate-600 hover:bg-slate-200"}`}>
           {tab === "cards" ? "Cards" : tab === "backlog" ? "Backlog" : tab === "usage" ? "Codex Usage" : "Statistics"}
         </button>)}
       </div>
