@@ -1,2 +1,100 @@
-.adventures-meals{margin:1.5rem 0}.adventures-meals button{cursor:pointer}.adventures-meals-tabs,.adventures-meals-toolbar,.adventures-meals-add,.adventures-meals-filters{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}.adventures-meals-tabs{border-bottom:1px solid #ccd6da;margin-bottom:1rem}.adventures-meals-tabs button{border:0;background:transparent;padding:.75rem 1rem;color:#234}.adventures-meals-tabs button[aria-selected=true]{border-bottom:3px solid #287a71;font-weight:700}.adventures-meals-toolbar{justify-content:space-between;margin-bottom:.8rem}.adventures-meals-toolbar h2{margin:0}.adventures-meals-toolbar label{display:flex;gap:.45rem;align-items:center}.adventures-meals-day,.adventures-meals-library article,.adventures-meals-outside{background:#fff;border:1px solid #d8e1e2;border-radius:12px;padding:1rem;margin:.7rem 0}.adventures-meals-day header{display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap}.adventures-meals-day h3{margin:0}.adventures-meals-day small,.adventures-meals-library small{color:#53646b}.adventures-meals-slot{border-top:1px solid #e5ebec;padding:.7rem 0}.adventures-meals-slot-title{display:flex;justify-content:space-between;align-items:center;gap:.5rem;text-transform:capitalize}.adventures-meals-dish{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;padding:.4rem 0}.adventures-meals-dish>div{margin-left:auto;display:flex;gap:.3rem;flex-wrap:wrap}.adventures-meals-add{margin-top:.5rem}.adventures-meals select,.adventures-meals input:not([type=checkbox]),.adventures-meals textarea{border:1px solid #aabdc1;border-radius:6px;padding:.4rem;max-width:100%}.adventures-meals button:not(.adventures-button){border:1px solid #bacbcd;border-radius:6px;background:#f7fbfa;padding:.35rem .6rem;color:#234}.adventures-meals button:disabled{opacity:.5}.adventures-meals-grocery-group{margin-top:1rem}.adventures-meals-grocery{border-bottom:1px solid #dce5e5;padding:.5rem 0;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}.adventures-meals-grocery label{display:flex;align-items:center;gap:.5rem;min-width:8rem}.adventures-meals-grocery details{width:100%;padding-left:1.4rem;color:#53646b}.adventures-meals-needed{color:#a34c14}.adventures-meals-inline{display:flex;gap:.4rem;flex-wrap:wrap;margin:1rem 0}.adventures-meals-inline input:first-child{flex:2;min-width:12rem}.adventures-meals-inline input{flex:1;min-width:5rem}.adventures-meals progress{width:100%;accent-color:#287a71}.adventures-meals-library{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:.7rem}.adventures-meals-library article{margin:0}.adventures-meals-library article>div:first-child{display:flex;justify-content:space-between;gap:.5rem}.adventures-meals-library p{margin:.5rem 0}.adventures-meals-ingredients{display:flex;flex-wrap:wrap;gap:.5rem}.adventures-meals-ingredients span{background:#edf5f3;padding:.3rem .5rem;border-radius:8px}.adventures-meals-ingredients button{margin-left:.3rem}.adventures-meals-editor{position:fixed;inset:0;background:#142b32a6;z-index:100;display:grid;place-items:center;padding:1rem}.adventures-meals-editor form{background:white;border-radius:12px;padding:1rem;max-width:620px;max-height:90vh;overflow:auto;width:100%;display:grid;gap:.65rem}.adventures-meals-editor form>label{display:grid;gap:.25rem}.adventures-meals-editor form>label:has(input[type=checkbox]){display:flex}.adventures-meals-ingredient-row{display:grid;grid-template-columns:minmax(110px,2fr) 70px 90px auto;gap:.3rem}.adventures-meals-editor h3{margin:0}@media(max-width:600px){.adventures-meals-day header{display:block}.adventures-meals-grocery{align-items:flex-start}.adventures-meals-grocery label{min-width:60%}.adventures-meals-ingredient-row{grid-template-columns:minmax(90px,2fr) 55px 70px auto}}
-.adventures-meals-picker{position:relative;min-width:0}.adventures-meals-picker input{width:100%}.adventures-meals-picker-options{position:absolute;top:100%;left:0;right:0;z-index:2;max-height:12rem;overflow:auto;background:#fff;border:1px solid #aabdc1;border-radius:6px;box-shadow:0 4px 12px #142b3233}.adventures-meals-picker-options button{display:block;width:100%;text-align:left;border:0!important;border-radius:0!important;background:#fff!important}.adventures-meals-picker-options button:hover,.adventures-meals-picker-options button:focus{background:#edf5f3!important}.adventures-meals-picker-options small{display:block;padding:.4rem}
+.adventures-meals{margin:1.5rem 0;min-width:0}
+.adventures-meals *{box-sizing:border-box}
+.adventures-meals button{cursor:pointer}
+.adventures-meals-tabs,.adventures-meals-toolbar,.adventures-meals-filters{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
+.adventures-meals-tabs{border-bottom:1px solid #ccd6da;margin-bottom:1rem}
+.adventures-meals-tabs button{border:0;background:transparent;padding:.75rem 1rem;color:#234}
+.adventures-meals-tabs button[aria-selected=true]{border-bottom:3px solid #287a71;font-weight:700}
+.adventures-meals-toolbar{justify-content:space-between;margin-bottom:.8rem}
+.adventures-meals-toolbar h2{margin:0}
+.adventures-meals-toolbar label,.adventures-meals-editor-meta{display:flex;gap:.45rem;align-items:center;flex-wrap:wrap}
+.adventures-meals-copy-plan summary{cursor:pointer;color:#53646b;font-size:.88rem}
+.adventures-meals-copy-plan label{margin-top:.45rem}
+.adventures-meals-day,.adventures-meals-library article,.adventures-meals-outside{background:#fff;border:1px solid #d8e1e2;border-radius:12px;padding:1rem;margin:.7rem 0;min-width:0}
+.adventures-meals-day header{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+.adventures-meals-day h3{margin:0}
+.adventures-meals-day small,.adventures-meals-library small,.adventures-meals-outside small{color:#53646b}
+.adventures-meals-slot{border-top:1px solid #e5ebec;padding:.65rem 0}
+.adventures-meals-slot:first-of-type{margin-top:.65rem}
+.adventures-meals-slot-title{display:flex;justify-content:space-between;align-items:center;gap:.5rem;text-transform:capitalize}
+.adventures-meals-slot-title button,.adventures-meals-add-dish{font-size:.88rem}
+.adventures-meals-eating-out{margin:.3rem 0;color:#53646b}
+.adventures-meals-dish{padding:.3rem 0 .35rem .6rem;border-left:2px solid #d8e7e4;margin:.35rem 0;min-width:0}
+.adventures-meals-dish-main{display:flex;align-items:center;gap:.5rem;min-width:0}
+.adventures-meals-dish-name{font-weight:600;overflow-wrap:anywhere;flex:1;min-width:0}
+.adventures-meals-actions{position:relative;flex:none}
+.adventures-meals-actions summary{list-style:none;cursor:pointer;min-width:2.75rem;min-height:2.75rem;display:grid;place-items:center;font-size:1.3rem;border-radius:6px;color:#234}
+.adventures-meals-actions summary::-webkit-details-marker{display:none}
+.adventures-meals-actions>div{position:absolute;right:0;top:100%;z-index:4;min-width:11rem;background:white;border:1px solid #bacbcd;border-radius:8px;box-shadow:0 5px 14px #142b3233;padding:.25rem}
+.adventures-meals-actions button{display:block;width:100%;text-align:left;border:0!important;background:white!important}
+.adventures-meals-actions button:hover,.adventures-meals-actions button:focus{background:#edf5f3!important}
+.adventures-meals-dish-details{font-size:.88rem;color:#53646b;margin-top:.1rem}
+.adventures-meals-dish-details summary,.adventures-meals-optional summary,.adventures-meals-notes summary{cursor:pointer}
+.adventures-meals-dish-details p{margin:.25rem 0}
+.adventures-meals-plan-action,.adventures-meals-add-dish{margin-top:.35rem}
+.adventures-meals .adventures-meals-plan-action{background:#e7f3ef!important;border-color:#76aaa0!important;font-weight:700;min-height:2.5rem}
+.adventures-meals .adventures-meals-add-dish{border:0!important;background:transparent!important;color:#246e65!important;padding-left:.6rem!important}
+.adventures-meals-meal-picker{max-width:28rem;border:1px solid #d8e1e2;border-radius:9px;background:#f8fbfa;padding:.65rem;margin:.5rem 0;display:grid;gap:.45rem}
+.adventures-meals-picker-heading{display:flex;align-items:center;justify-content:space-between;text-transform:capitalize}
+.adventures-meals-meal-options{max-height:16rem;overflow:auto;display:grid;gap:.2rem}
+.adventures-meals-meal-options button{display:flex;justify-content:space-between;gap:.5rem;text-align:left;align-items:center;min-width:0}
+.adventures-meals-meal-options button span{overflow-wrap:anywhere}
+.adventures-meals-meal-options small{white-space:nowrap}
+.adventures-meals-destination{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding:.5rem;background:#f8fbfa;border-radius:8px}
+.adventures-meals select,.adventures-meals input:not([type=checkbox]),.adventures-meals textarea{border:1px solid #aabdc1;border-radius:6px;padding:.45rem;max-width:100%;min-width:0}
+.adventures-meals button:not(.adventures-button){border:1px solid #bacbcd;border-radius:6px;background:#f7fbfa;padding:.45rem .65rem;color:#234;min-height:2.75rem}
+.adventures-meals button:disabled{opacity:.5;cursor:default}
+.adventures-meals-grocery-group{margin-top:1rem}
+.adventures-meals-grocery{border-bottom:1px solid #dce5e5;padding:.5rem 0;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.adventures-meals-grocery label{display:flex;align-items:center;gap:.5rem;min-width:8rem}
+.adventures-meals-grocery details{width:100%;padding-left:1.4rem;color:#53646b}
+.adventures-meals-needed{color:#a34c14}
+.adventures-meals-inline{display:flex;gap:.4rem;flex-wrap:wrap;margin:1rem 0}
+.adventures-meals-inline input:first-child{flex:2;min-width:12rem}
+.adventures-meals-inline input{flex:1;min-width:5rem}
+.adventures-meals progress{width:100%;accent-color:#287a71}
+.adventures-meals-library{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:.7rem}
+.adventures-meals-library article{margin:0}
+.adventures-meals-library article>div:first-child{display:flex;justify-content:space-between;gap:.5rem}
+.adventures-meals-library p{margin:.5rem 0}
+.adventures-meals-ingredients{display:flex;flex-wrap:wrap;gap:.5rem}
+.adventures-meals-library-ingredient{background:#edf5f3;padding:.3rem .5rem;border-radius:8px;min-width:0}
+.adventures-meals-library-ingredient button{margin-left:.3rem}
+.adventures-meals-library-ingredient form{display:flex;gap:.3rem;flex-wrap:wrap;margin-top:.35rem}
+.adventures-meals-library-add{margin-top:.65rem;max-width:28rem}
+.adventures-meals-library-add .adventures-meals-picker{margin-top:.4rem}
+.adventures-meals-editor{position:fixed;inset:0;background:#142b32a6;z-index:100;display:grid;place-items:center;padding:1rem}
+.adventures-meals-editor form{background:white;border-radius:12px;padding:1rem;max-width:620px;max-height:90vh;overflow:auto;width:100%;display:grid;gap:.65rem}
+.adventures-meals-editor form>label{display:grid;gap:.25rem}
+.adventures-meals-editor .adventures-meals-name input{font-size:1.15rem;font-weight:600;width:100%}
+.adventures-meals-editor-meta label{display:flex;align-items:center;gap:.4rem}
+.adventures-meals-editor h3{margin:0}
+.adventures-meals-editor-ingredients{display:grid;gap:.4rem}
+.adventures-meals-ingredient-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:.3rem;padding:.35rem 0;border-bottom:1px solid #e5ebec;min-width:0}
+.adventures-meals-ingredient-row>span:first-child{font-weight:600;overflow-wrap:anywhere}
+.adventures-meals-amount{color:#53646b;font-size:.88rem}
+.adventures-meals-optional{grid-column:1/-1;font-size:.88rem;color:#53646b}
+.adventures-meals-optional>div{display:flex;gap:.4rem;margin-top:.35rem}
+.adventures-meals-optional input{width:6rem}
+.adventures-meals-notes textarea{width:100%;min-height:5rem;display:block;margin-top:.4rem}
+.adventures-meals-replacing{margin:0;color:#53646b}
+.adventures-meals-picker{position:relative;min-width:0}
+.adventures-meals-picker>input{width:100%}
+.adventures-meals-picker-options{position:absolute;top:100%;left:0;right:0;z-index:5;max-height:14rem;overflow:auto;background:#fff;border:1px solid #aabdc1;border-radius:6px;box-shadow:0 4px 12px #142b3233}
+.adventures-meals-picker-options button{display:block;width:100%;text-align:left;border:0!important;border-radius:0!important;background:#fff!important}
+.adventures-meals-picker-options button:hover,.adventures-meals-picker-options button:focus{background:#edf5f3!important}
+.adventures-meals-picker-options small{display:block;padding:.4rem}
+.adventures-meals-create-option{border-top:1px solid #e5ebec;padding:.35rem;display:grid;gap:.25rem}
+.adventures-meals-create-option input{width:100%}
+@media(max-width:600px){
+  .adventures-meals-day header{display:block}
+  .adventures-meals-day header small{display:block;margin-top:.25rem}
+  .adventures-meals-grocery{align-items:flex-start}
+  .adventures-meals-grocery label{min-width:60%}
+  .adventures-meals-editor{padding:.5rem}
+  .adventures-meals-editor form{max-height:96vh;padding:.75rem}
+  .adventures-meals-meal-picker{max-width:100%}
+  .adventures-meals-meal-options button{display:grid}
+  .adventures-meals-ingredient-row{grid-template-columns:minmax(0,1fr) auto auto}
+  .adventures-meals-amount{grid-column:1/-1;grid-row:2}
+}
