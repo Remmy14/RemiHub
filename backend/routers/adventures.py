@@ -14,7 +14,7 @@ from psycopg2 import IntegrityError
 
 from backend.core.auth import AuthenticatedPrincipal, require_current_principal
 from backend.models import adventures_models as m
-from backend.services import adventures_media as media, adventures_service as service
+from backend.services import adventures_media as media, adventures_service as service, adventures_meals as meals
 
 class BoundedPhotoUploadRoute(APIRoute):
     """Cap multipart bytes while Starlette is ingesting them, before spooling."""
@@ -69,6 +69,121 @@ router = APIRouter(
                503: {"description": "Required Adventures configuration unavailable"}},
 )
 DEFAULT_CATEGORIES = ["Before Departure", "At Campground", "Before Heading Home"]
+
+
+@router.get("/ingredients", response_model=m.Envelope[list[m.IngredientOut]])
+def list_ingredients(q: str = Query("", max_length=200), principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.list_ingredients, q)
+
+
+@router.post("/ingredients", status_code=201, response_model=m.Envelope[m.IngredientOut])
+def create_ingredient(request: m.IngredientInput, principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.save_ingredient, None, _body(request))
+
+
+@router.patch("/ingredients/{ingredient_id}", response_model=m.Envelope[m.IngredientOut])
+def update_ingredient(ingredient_id: UUID, request: m.IngredientPatch, principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.save_ingredient, str(ingredient_id), _body(request, True))
+
+
+@router.delete("/ingredients/{ingredient_id}", status_code=204)
+def retire_ingredient(ingredient_id: UUID, principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    _call(meals.retire_ingredient, str(ingredient_id))
+
+
+@router.get("/meals", response_model=m.Envelope[list[m.MealOut]])
+def list_meals(q: str = Query("", max_length=200), favorite: bool = False,
+               meal_type: Literal["breakfast", "lunch", "dinner"] | None = None,
+               principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.list_meals, _identity(principal), q, favorite, meal_type)
+
+
+@router.post("/meals", status_code=201, response_model=m.Envelope[m.MealOut])
+def create_meal(request: m.MealInput, principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.save_meal, None, _body(request))
+
+
+@router.get("/meals/{meal_id}", response_model=m.Envelope[m.MealOut])
+def get_meal(meal_id: UUID, principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.get_meal, str(meal_id))
+
+
+@router.patch("/meals/{meal_id}", response_model=m.Envelope[m.MealOut])
+def update_meal(meal_id: UUID, request: m.MealPatch, principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.save_meal, str(meal_id), _body(request, True))
+
+
+@router.delete("/meals/{meal_id}", status_code=204)
+def retire_meal(meal_id: UUID, principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    _call(meals.retire_meal, str(meal_id))
+
+
+@router.get("/trips/{trip_id}/meal-plan", response_model=m.Envelope[m.MealPlanOut])
+def meal_plan(trip_id: UUID, principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.get_plan, _identity(principal), str(trip_id))
+
+
+@router.post("/trips/{trip_id}/meal-plan/copy", response_model=m.Envelope[m.MealPlanOut])
+def copy_meal_plan(trip_id: UUID, request: m.CopyPlanInput,
+                   principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.copy_plan, _identity(principal), str(trip_id), str(request.source_trip_id))
+
+
+@router.put("/trips/{trip_id}/meal-plan/{meal_date}/{meal_type}", response_model=m.Envelope[m.MealSlotOut])
+def set_meal_slot(trip_id: UUID, meal_date: date, meal_type: Literal["breakfast", "lunch", "dinner"],
+                  request: m.SlotPatch, principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.set_slot, _identity(principal), str(trip_id), meal_date, meal_type, request.eating_out)
+
+
+@router.post("/trips/{trip_id}/planned-meals", status_code=201, response_model=m.Envelope[m.PlannedMealOut])
+def add_planned_meal(trip_id: UUID, request: m.PlannedMealInput,
+                     principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.add_planned, _identity(principal), str(trip_id), _body(request))
+
+
+@router.patch("/trips/{trip_id}/planned-meals/{planned_id}", response_model=m.Envelope[m.PlannedMealOut])
+def update_planned_meal(trip_id: UUID, planned_id: UUID, request: m.PlannedMealPatch,
+                        principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.update_planned, _identity(principal), str(trip_id), str(planned_id), _body(request, True))
+
+
+@router.delete("/trips/{trip_id}/planned-meals/{planned_id}", status_code=204)
+def remove_planned_meal(trip_id: UUID, planned_id: UUID, principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    _call(meals.remove_planned, _identity(principal), str(trip_id), str(planned_id))
+
+
+@router.post("/trips/{trip_id}/planned-meals/{planned_id}/copy", response_model=m.Envelope[m.PlannedMealOut])
+def copy_planned_meal(trip_id: UUID, planned_id: UUID, request: m.PlannedMealPatch,
+                      principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.copy_planned, _identity(principal), str(trip_id), str(planned_id), request.meal_date, request.meal_type)
+
+
+@router.post("/trips/{trip_id}/planned-meals/{planned_id}/save-to-library", response_model=m.Envelope[m.MealOut])
+def save_meal_variation(trip_id: UUID, planned_id: UUID,
+                        principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.save_variation, _identity(principal), str(trip_id), str(planned_id))
+
+
+@router.get("/trips/{trip_id}/groceries", response_model=m.Envelope[m.GroceryListOut])
+def grocery_list(trip_id: UUID, principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.get_groceries, _identity(principal), str(trip_id))
+
+
+@router.post("/trips/{trip_id}/groceries", status_code=201, response_model=m.Envelope[m.GroceryOut])
+def add_grocery(trip_id: UUID, request: m.GroceryInput,
+                principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.add_grocery, _identity(principal), str(trip_id), _body(request))
+
+
+@router.patch("/trips/{trip_id}/groceries/{grocery_id}", response_model=m.Envelope[m.GroceryOut])
+def update_grocery(trip_id: UUID, grocery_id: UUID, request: m.GroceryPatch,
+                   principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    return _call(meals.update_grocery, _identity(principal), str(trip_id), str(grocery_id), _body(request, True))
+
+
+@router.delete("/trips/{trip_id}/groceries/{grocery_id}", status_code=204)
+def remove_grocery(trip_id: UUID, grocery_id: UUID, principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    _call(meals.remove_grocery, _identity(principal), str(trip_id), str(grocery_id))
 
 
 def _error(exc: ValueError):

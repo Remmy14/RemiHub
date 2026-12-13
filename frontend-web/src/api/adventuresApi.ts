@@ -28,6 +28,14 @@ export type Dashboard = { next_trip: Trip | null; active: Trip[]; upcoming: Trip
   summary: { year: number; total_planned: number; upcoming: number; active: number; completed: number; planned_nights: number; completed_nights: number; distinct_visited_campgrounds: number };
   looking_back: { start_date: string; end_date: string; adventures_completed: number; nights_away: number; unique_campgrounds_visited: number };
   looking_ahead: { start_date: string; end_date: string; planned_adventures: number; booked_adventures: number; adventures_under_consideration: number; nights_planned: number; unique_destinations_planned: number; days_until_next_adventure: number | null } };
+export type Ingredient = { id: string; name: string; category: string | null };
+export type MealIngredient = { id?: string; ingredient_id: string; name?: string; category?: string | null; quantity: string | null; unit: string | null };
+export type Meal = { id: string; name: string; suggested_type: string | null; favorite: boolean; notes: string | null; ingredients: MealIngredient[]; recently_used_at: string | null };
+export type PlannedMeal = { id: string; meal_id: string | null; meal_date: string; meal_type: string; name: string; notes: string | null; ingredients: MealIngredient[]; outside_dates: boolean };
+export type MealSlot = { meal_type: string; eating_out: boolean; meals: PlannedMeal[] };
+export type MealPlan = { days: { date: string; stays: string[]; arrivals: string[]; departures: string[]; slots: MealSlot[] }[]; outside_dates: PlannedMeal[] };
+export type Grocery = { id: string; ingredient_id: string | null; name: string; category: string | null; manual: boolean; quantity: string | null; unit: string | null; completed: boolean; additional_needed: boolean; totals: { quantity: string | null; unit: string | null; unspecified_count: number }[]; requirements: { quantity: string | null; unit: string | null; planned_meal_id: string; meal_name: string }[] };
+export type GroceryList = { items: Grocery[]; completed_count: number; total_count: number };
 
 type Envelope<T> = { success: true; data: T };
 const api = async <T,>(path: string, options?: RequestInit) => (await apiRequest<Envelope<T>>(path, { cache: "no-store", ...options })).data;
@@ -49,6 +57,24 @@ export const adventures = {
   rating: (id: string) => api<Rating | null>(`/adventures/trips/${id}/rating`),
   photos: (id: string, offset = 0) => api<Page<Photo>>(`/adventures/trips/${id}/photos?limit=100&offset=${offset}`),
   image: (path: string) => authenticatedImageBlob(path, "Unable to load adventure photo."),
+  ingredients: (q = "") => api<Ingredient[]>(`/adventures/ingredients?q=${encodeURIComponent(q)}`),
+  saveIngredient: (id: string | null, body: object) => api<Ingredient>(id ? `/adventures/ingredients/${id}` : "/adventures/ingredients", { method: id ? "PATCH" : "POST", body: JSON.stringify(body) }),
+  removeIngredient: (id: string) => apiRequest<void>(`/adventures/ingredients/${id}`, { method: "DELETE" }),
+  meals: (q = "", favorite = false, mealType = "") => api<Meal[]>(`/adventures/meals?q=${encodeURIComponent(q)}&favorite=${favorite}${mealType ? `&meal_type=${mealType}` : ""}`),
+  saveMeal: (id: string | null, body: object) => api<Meal>(id ? `/adventures/meals/${id}` : "/adventures/meals", { method: id ? "PATCH" : "POST", body: JSON.stringify(body) }),
+  removeMeal: (id: string) => apiRequest<void>(`/adventures/meals/${id}`, { method: "DELETE" }),
+  mealPlan: (id: string) => api<MealPlan>(`/adventures/trips/${id}/meal-plan`),
+  setMealSlot: (id: string, day: string, type: string, eating_out: boolean) => api<MealSlot>(`/adventures/trips/${id}/meal-plan/${day}/${type}`, { method: "PUT", body: JSON.stringify({ eating_out }) }),
+  copyMealPlan: (id: string, source_trip_id: string) => api<MealPlan>(`/adventures/trips/${id}/meal-plan/copy`, { method: "POST", body: JSON.stringify({ source_trip_id }) }),
+  addPlannedMeal: (id: string, body: object) => api<PlannedMeal>(`/adventures/trips/${id}/planned-meals`, { method: "POST", body: JSON.stringify(body) }),
+  updatePlannedMeal: (id: string, planned: string, body: object) => api<PlannedMeal>(`/adventures/trips/${id}/planned-meals/${planned}`, { method: "PATCH", body: JSON.stringify(body) }),
+  removePlannedMeal: (id: string, planned: string) => apiRequest<void>(`/adventures/trips/${id}/planned-meals/${planned}`, { method: "DELETE" }),
+  copyPlannedMeal: (id: string, planned: string, body: object) => api<PlannedMeal>(`/adventures/trips/${id}/planned-meals/${planned}/copy`, { method: "POST", body: JSON.stringify(body) }),
+  saveVariation: (id: string, planned: string) => api<Meal>(`/adventures/trips/${id}/planned-meals/${planned}/save-to-library`, { method: "POST" }),
+  groceries: (id: string) => api<GroceryList>(`/adventures/trips/${id}/groceries`),
+  addGrocery: (id: string, body: object) => api<Grocery>(`/adventures/trips/${id}/groceries`, { method: "POST", body: JSON.stringify(body) }),
+  updateGrocery: (id: string, grocery: string, body: object) => api<Grocery>(`/adventures/trips/${id}/groceries/${grocery}`, { method: "PATCH", body: JSON.stringify(body) }),
+  removeGrocery: (id: string, grocery: string) => apiRequest<void>(`/adventures/trips/${id}/groceries/${grocery}`, { method: "DELETE" }),
 };
 export async function allPages<T>(load: (offset: number) => Promise<Page<T>>): Promise<T[]> {
   const result: T[] = [];

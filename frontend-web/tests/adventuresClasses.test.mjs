@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const screen = readFileSync(new URL('../src/AdventuresScreen.tsx', import.meta.url), 'utf8');
-const styles = readFileSync(new URL('../src/AdventuresScreen.css', import.meta.url), 'utf8');
+const screen = ['AdventuresScreen.tsx', 'AdventuresMeals.tsx'].map((name) =>
+  readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8')).join('\n');
+const styles = ['AdventuresScreen.css', 'AdventuresMeals.css'].map((name) =>
+  readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8')).join('\n');
 
 test('Adventures classes use the full prefix and have matching CSS selectors', () => {
   assert.doesNotMatch(screen, /\bad-[a-z][\w-]*/i);
