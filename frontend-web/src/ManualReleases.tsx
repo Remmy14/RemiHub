@@ -59,7 +59,6 @@ export default function ManualReleases() {
     const requestId = nextManualReleaseRequest(requestSequence);
     activeRead.current = requestId;
     const selectedAtStart = selectedRef.current;
-    if (selectedAtStart !== null) setDetailFresh(false);
 
     try {
       const rows = await listManualReleases();
@@ -326,7 +325,6 @@ export default function ManualReleases() {
               <div>
                 <h3 className="font-bold">{current.description}</h3>
                 <p className="text-sm">{current.components.replace(/_/g, " ")} / {current.state.replace(/_/g, " ")}</p>
-                {!detailFresh && <p role="status" className="text-xs text-amber-800">Release details are refreshing; actions are unavailable until the selected release is current.</p>}
               </div>
               {canRetry && <button disabled={busy} type="button" onClick={() => void retry()} className="rounded bg-amber-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Retry stage</button>}
               {canAuthorize && <button disabled={busy} type="button" onClick={() => void authorize()} className="rounded bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Authorize production</button>}
