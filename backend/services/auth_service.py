@@ -118,8 +118,6 @@ def resolve_authenticated_user(
                         last_login_at
                     )
                     VALUES (%s, %s, %s, 'admin', TRUE, CURRENT_TIMESTAMP)
-                    ON CONFLICT (firebase_uid) DO UPDATE
-                        SET last_login_at = CURRENT_TIMESTAMP
                     RETURNING
                         id,
                         firebase_uid,
@@ -134,10 +132,6 @@ def resolve_authenticated_user(
                     (firebase_uid, email, display_name),
                 )
                 row = cur.fetchone()
-                # A concurrent enrollment may have been disabled before this
-                # conflict update acquired the row lock.
-                if row is None or row[5] is not True:
-                    raise InactiveUserError("RemiHub user is inactive")
             else:
                 if row[5] is not True:
                     raise InactiveUserError("RemiHub user is inactive")

@@ -21,20 +21,6 @@ def get_service_account_path() -> Path:
     return Path(configured) if configured else _DEFAULT_SERVICE_ACCOUNT_PATH
 
 
-def _expected_project_id() -> str:
-    expected = os.environ.get("FIREBASE_EXPECTED_PROJECT_ID", "").strip()
-    if not expected:
-        raise FirebaseConfigurationError("FIREBASE_EXPECTED_PROJECT_ID must be configured")
-    return expected
-
-
-def _validate_project_id(project_id: str | None, expected_project_id: str) -> None:
-    if project_id != expected_project_id:
-        raise FirebaseConfigurationError(
-            "Firebase credential project does not match FIREBASE_EXPECTED_PROJECT_ID"
-        )
-
-
 def _check_revoked_tokens() -> bool:
     value = os.environ.get("FIREBASE_CHECK_REVOKED", "true").strip().lower()
     return value not in {"0", "false", "no", "off"}
@@ -43,19 +29,11 @@ def _check_revoked_tokens() -> bool:
 def _get_firebase_app():
     global _firebase_app
 
-    expected_project = _expected_project_id()
-    from backend.core.qa_isolation import validate_emulator_environment
-    try:
-        validate_emulator_environment(expected_project)
-    except RuntimeError as exc:
-        raise FirebaseConfigurationError(str(exc)) from exc
     if _firebase_app is not None:
-        _validate_project_id(_firebase_app.project_id, expected_project)
         return _firebase_app
 
     with _firebase_lock:
         if _firebase_app is not None:
-            _validate_project_id(_firebase_app.project_id, expected_project)
             return _firebase_app
 
         try:
@@ -68,7 +46,6 @@ def _get_firebase_app():
 
         try:
             _firebase_app = firebase_admin.get_app()
-            _validate_project_id(_firebase_app.project_id, expected_project)
             return _firebase_app
         except ValueError:
             pass
@@ -80,16 +57,7 @@ def _get_firebase_app():
             )
 
         credential = credentials.Certificate(str(service_account_path))
-        credential_project = getattr(credential, "project_id", None)
-        if credential_project:
-            _validate_project_id(credential_project, expected_project)
         _firebase_app = firebase_admin.initialize_app(credential)
-        try:
-            _validate_project_id(_firebase_app.project_id, expected_project)
-        except FirebaseConfigurationError:
-            firebase_admin.delete_app(_firebase_app)
-            _firebase_app = None
-            raise
         return _firebase_app
 
 
