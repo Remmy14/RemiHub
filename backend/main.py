@@ -24,7 +24,8 @@ from backend.core.auth import (
     get_current_principal,
     require_module_access,
 )
-from backend.database.database import get_db_conn, put_db_conn
+from backend.database.database import config as database_config, get_db_conn, put_db_conn
+from backend.core.qa_isolation import QARouteBoundary, validate_qa_runtime
 from backend.routers import (
         agent_proxy,
         app_update,
@@ -88,6 +89,7 @@ load_dotenv(dotenv_path=_ENV_PATH, override=False)
 # Define the lifespan of the app
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    validate_qa_runtime(database_config)
     auth_mode = get_auth_mode()
     logger.info("RemiHub API authentication mode: %s", auth_mode.value)
     if auth_mode is AuthMode.TRANSITION:
@@ -148,6 +150,7 @@ async def lifespan(app: FastAPI):
 
 # Create the API and add the routers
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(QARouteBoundary)
 
 # Authentication verification has its own strict dependency so it remains
 # testable while the rest of the API is temporarily in transition mode.

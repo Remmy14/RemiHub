@@ -44,6 +44,11 @@ def _get_firebase_app():
     global _firebase_app
 
     expected_project = _expected_project_id()
+    from backend.core.qa_isolation import validate_emulator_environment
+    try:
+        validate_emulator_environment(expected_project)
+    except RuntimeError as exc:
+        raise FirebaseConfigurationError(str(exc)) from exc
     if _firebase_app is not None:
         _validate_project_id(_firebase_app.project_id, expected_project)
         return _firebase_app

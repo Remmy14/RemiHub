@@ -8,18 +8,64 @@ Permanent human QA uses the dedicated Firebase project `remihub-qa` and its regi
 
 Backend token verification is bound to its Firebase Admin app project. Set `FIREBASE_EXPECTED_PROJECT_ID=remihub-qa` for QA and the production project ID for production. The candidate fails closed if the credential's Firebase project does not match this setting. Firebase ID tokens carry an audience and issuer bound to the issuing Firebase project, so using separately scoped Admin apps rejects tokens issued by the other project.
 
-## Provisioning and release preparation
+## Permanent setup (prepare only)
 
-The Firebase project and browser app are already provisioned. Before offering permanent QA access, an operator must:
+The project and providers are already provisioned. Use a separate QA service
+identity with the predefined Firebase Authentication Viewer role
+`roles/firebaseauth.viewer` on `remihub-qa`. Token verification with revocation
+checking reads the user record; do not grant account creation or administration
+to the runtime. Provision the reviewer separately through the QA Firebase
+Console or a temporary operator identity with user creation permissions.
+Create a QA-only email/password user, verify the email, and keep the password
+in the reviewer secret store. Never paste credentials into a prompt or log.
 
-1. Create a dedicated QA backend service identity, grant only Firebase Authentication Admin (`roles/firebaseauth.admin`) in `remihub-qa`, and place its credential in the QA host's secret store. Set `FIREBASE_SERVICE_ACCOUNT_FILE` and `FIREBASE_EXPECTED_PROJECT_ID=remihub-qa` in the QA service environment. Never reuse a production credential.
-2. Create a named QA-only reviewer account in Firebase Authentication using a securely stored random password (or a named Google identity for human-only access). Mark its email verified. Keep the password in the QA secret store for the isolated reviewer process, not in source or evidence.
-3. Enroll that Firebase UID in the QA application database as an active non-admin member and grant only the `fitness` module needed for this browser workflow. Do not add the reviewer to `REMIHUB_ADMIN_EMAILS`; that allowlist promotes first sign-in to administrator.
-4. Configure the QA backend to use only QA databases and QA integration credentials; disable production integrations and deployment authorization. Set the browser reviewer origin allowlist to the QA portal plus Firebase Auth endpoints only.
-5. Prepare a Cloudflare `qa` DNS record to the approved server origin (not production), a named-user Cloudflare Access allow policy for external access, Full (strict) TLS to Caddy, and origin firewall rules that prevent direct-origin bypass. Add a Pi-hole split-DNS override for `qa.remillard.xyz` to Caddy's LAN address. Add a Caddy host block with HTTPS and reverse proxy only to the loopback QA portal port. Confirm the public/LAN origin addresses, Access identities, and QA service port during release preparation. Keep external access closed until independent review and production authorization.
-6. Verify sign-in, module authorization, disabled-user rejection, logout, persistence, token rejection across QA/production, and the browser request-origin boundary before enabling human access.
+Set the QA service environment to:
 
-This project does not modify live QA or production services, databases, DNS, Caddy, or credentials. A QA Admin service credential is not present in the isolated development environment, and the current authorization forbids touching the live QA database, so the permanent Firebase reviewer account and database enrollment remain release-preparation actions. No additional Firebase Console project or provider configuration is required based on the supplied project details; the named Auth user is the remaining Console action if account creation is performed there.
+```ini
+REMIHUB_QA_ISOLATED=true
+REMIHUB_QA_EXPECTED_DATABASE=remihub_qa_synthetic
+REMIHUB_AUTH_MODE=required
+REMIHUB_ENABLE_BACKGROUND_TASKS=false
+FIREBASE_EXPECTED_PROJECT_ID=remihub-qa
+FIREBASE_SERVICE_ACCOUNT_FILE=/protected/qa/firebase-service-account.json
+FIREBASE_CHECK_REVOKED=true
+```
+
+The database must be the named synthetic database on loopback. Supply its
+separate QA-only database role through a protected configuration file. Do not
+set `FIREBASE_AUTH_EMULATOR_HOST` or `REMIHUB_ALLOW_AUTH_EMULATOR` for permanent
+QA or production. Never copy production data or integration credentials.
+The runtime checks the project, database name and host, required authentication,
+and disabled background tasks at startup. Its default-deny HTTP boundary
+currently permits the audited Fitness template workflow and required local
+reads only. Other features need explicit route and side-effect review before
+they can be exercised in QA. Use OS network restrictions as a second boundary;
+allow only required QA Firebase Auth traffic and local services.
+
+Enroll the verified Firebase UID as an active non-admin QA member, with
+`fitness` and `weightlifting` module grants for the existing form. Do not add
+it to `REMIHUB_ADMIN_EMAILS`. The latter promotes users to administrator.
+Reviewer credentials belong in a protected service environment file readable
+only by the reviewer service, never in the repository or evidence. Configure
+`QA_REVIEW_URL=https://qa.remillard.xyz`, the QA-only email/password, and
+`QA_REVIEW_ALLOWED_ORIGINS=https://qa.remillard.xyz,https://identitytoolkit.googleapis.com,https://securetoken.googleapis.com,https://remihub-qa.firebaseapp.com`.
+Set `REMIHUB_AGENT_QA_REVIEWER_PYTHON` and
+`REMIHUB_AGENT_QA_REVIEWER_BROWSERS` to the verified isolated browser release.
+Keep the disposable reviewer flag unset.
+
+Prepare Cloudflare DNS-only `qa` CNAME to `home.remillard.xyz`, the Pi-hole
+local override `qa.remillard.xyz -> 192.168.1.106`, and a Caddy HTTPS host
+that proxies only to the dedicated loopback QA service. Confirm the hostname,
+certificate issuance and public/LAN reachability at authorized activation.
+Existing authentication provides access control; no Cloudflare Access service
+is assumed. Prepare firewall rules and do not activate DNS, Caddy, or services
+until authorized. QA must have no production database, integration credentials,
+deployment controls, or external notification access.
+
+After authorized setup, verify real QA sign-in, disabled-user rejection,
+module authorization, logout, persistence, and rejection of tokens from the
+other Firebase project in both directions. Real credentials are required for
+that final permanent-environment check. No live configuration is changed here.
 
 ## Playwright review runner
 
