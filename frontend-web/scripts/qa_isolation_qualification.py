@@ -27,6 +27,9 @@ def main():
     parser.add_argument("--browser-path", type=Path, required=True)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--port", type=int, default=18082)
+    parser.add_argument("--agent-qualifier", type=Path)
+    parser.add_argument("--agent-python", type=Path)
+    parser.add_argument("--reviewer-python", type=Path)
     args = parser.parse_args()
     if not 18000 <= args.port <= 18999:
         raise RuntimeError("Use an isolated qualification port")
@@ -94,6 +97,26 @@ def main():
                     detail = "unknown"
                 raise RuntimeError("Isolated browser qualification failed: " + label + " " + detail)
             results.append(json.loads(run.stdout))
+        if any((args.agent_qualifier, args.agent_python, args.reviewer_python)):
+            if not all((args.agent_qualifier, args.agent_python, args.reviewer_python)):
+                raise RuntimeError("All trusted browser qualifier paths are required")
+            root = ROOT / ".qa-poc" / "agent-browser-evidence"
+            root.mkdir(parents=True, exist_ok=True)
+            runner_env = {
+                "PATH": "/usr/bin:/bin", "HOME": "/nonexistent",
+                "REMIHUB_AGENT_QA_REVIEW_DISPOSABLE": "1",
+                "REMIHUB_AGENT_QA_REVIEWER_PYTHON": str(args.reviewer_python.absolute()),
+                "REMIHUB_AGENT_QA_REVIEWER_BROWSERS": str(args.browser_path.resolve()),
+                "QA_REVIEW_URL": portal, "QA_REVIEW_EMAIL": email, "QA_REVIEW_PASSWORD": password,
+                "QA_REVIEW_ALLOWED_ORIGINS": portal + ",http://127.0.0.1:9099",
+            }
+            run = subprocess.run([str(args.agent_python.absolute()), str(args.agent_qualifier.resolve()),
+                                  "--app-worktree", str(ROOT), "--artifact-root", str(root)],
+                                 env=runner_env, capture_output=True, text=True, timeout=650)
+            if run.returncode:
+                raise RuntimeError("Trusted Agent browser qualification failed")
+            agent_report = json.loads(run.stdout)
+            (evidence / "agent-runner-report.json").write_text(json.dumps(agent_report, sort_keys=True, indent=2) + "\n")
         (evidence / "report.json").write_text(json.dumps({"qualification": "isolated QA boundary",
             "finance_route_rejected": True, "results": results}, sort_keys=True, indent=2) + "\n")
     finally:
