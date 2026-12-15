@@ -54,7 +54,8 @@ def test_emulator_requires_explicit_loopback_demo(monkeypatch, host):
 
 
 @pytest.mark.parametrize(("method", "path", "allowed"), [
-    ("GET", "/auth/me", True), ("GET", "/fitness/training-calendar", True),
+    ("GET", "/auth/me", True), ("GET", "/portal/finance", False),
+    ("GET", "/portal/fitness/templates", True), ("GET", "/portal/preferences/quick-access", True), ("GET", "/fitness/training-calendar", True),
     ("GET", "/weightlifting/exercises", True), ("POST", "/weightlifting/exercises", True),
     ("POST", "/fitness/scheduled-workouts/abc/garmin/complete", False),
     ("PUT", "/portal/preferences/quick-access", True),

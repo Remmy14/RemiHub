@@ -99,7 +99,8 @@ def qa_route_allowed(method: str, path: str) -> bool:
             return True
         # These paths serve static portal files; the local preference endpoint
         # is separately listed above.
-        if any(path == p or path.startswith(p + "/") for p in ("/portal", "/assets", "/module-icons", "/static")):
+        if (re.fullmatch(r"/portal(?:/fitness(?:/(?:schedule|calendar|templates|plans|weightlifting))?)?", path)
+                or any(path == p or path.startswith(p + "/") for p in ("/assets", "/module-icons", "/static"))):
             return True
     route_method = "GET" if method == "HEAD" else method
     return any(re.fullmatch(pattern, path) for pattern in _LOCAL_ROUTES.get(route_method, ()))
