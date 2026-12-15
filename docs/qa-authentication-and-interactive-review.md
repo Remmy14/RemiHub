@@ -30,3 +30,10 @@ Run it only in an isolated reviewer environment with Playwright and its matching
 ## Schema and first sign-in
 
 The application migration set is not a clean-install bootstrap: early migrations alter legacy base tables. Isolated qualification uses a synthetic base schema and only the migration subset needed for this workflow; no live QA records are copied. The first Auth Emulator browser pass exposed concurrent first sign-in requests. User enrollment now uses a conflict-safe insert keyed by Firebase UID, preserving email verification and authorization checks.
+
+
+## Human acceptance and production authorization
+
+For a web portal release, QA deployment completes before independent review. After the independent reviewer approves, the release waits for the existing separate production authorization. While it waits, the shared release slot stays held so a second candidate cannot overwrite the version under human review. The portal release page shows the candidate commit and an **Open QA Portal** link to `https://qa.remillard.xyz`. Desktop and phone acceptance testing is optional; it does not add another approval state.
+
+A source correction to a manual release is submitted as a new immutable candidate with its own commit, tree, and digest. Agent cards use the existing same-card correction action after approved review; the action requires written instructions, binds to the exact review candidate, returns the card to implementation, and supersedes the prior approval evidence.
