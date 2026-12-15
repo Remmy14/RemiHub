@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as d:
     else:
         raise AssertionError("startup did not reject the configuration")
 """
-        result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+        result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env={"PATH": os.defpath, "PYTHONPATH": os.getcwd()})
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_qa_project_requires_isolation_before_pool_import(self):
