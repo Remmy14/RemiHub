@@ -101,7 +101,7 @@ async def main() -> None:
         await page.get_by_label("Email").fill(email)
         await page.get_by_label("Password").fill(password)
         await page.get_by_role("button", name="Sign in").click()
-        await expect(page.get_by_role("heading", name="Remillard Family Hub")).to_be_visible(timeout=15000)
+        await expect(page.get_by_role("heading", name='RemiHub Portal')).to_be_visible(timeout=15000)
         await expect(page.get_by_role("heading", name="Sign in")).to_have_count(0, timeout=10000)
 
         STAGE = "navigate_fitness"
