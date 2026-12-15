@@ -27,7 +27,7 @@ from unittest.mock import patch as qa_project_patch
 class QaBoundaryTests(unittest.TestCase):
 
     def setUp(self):
-        project_check = qa_project_patch("backend.core.qa_isolation._validate_qa_firebase_project")
+        project_check = qa_project_patch("backend.core.qa_isolation._validate_firebase_project")
         project_check.start()
         self.addCleanup(project_check.stop)
         self.enterContext(patch.dict(os.environ, {}, clear=False))

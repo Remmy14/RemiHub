@@ -77,7 +77,7 @@ def validate_qa_runtime(database: dict) -> None:
             or database.get("host") not in {"127.0.0.1", "::1"}):
         raise RuntimeError("Isolated QA requires its named loopback synthetic database")
     validate_qa_media(project)
-    _validate_qa_firebase_project(os.environ["FIREBASE_EXPECTED_PROJECT_ID"])
+    _validate_firebase_project(os.environ["FIREBASE_EXPECTED_PROJECT_ID"])
 
 
 # These routes use the synthetic database only. External Garmin operations,
@@ -175,7 +175,7 @@ class QARouteBoundary:
         await self.app(scope, receive, send)
 
 
-def _validate_qa_firebase_project(expected: str) -> None:
+def _validate_firebase_project(expected: str) -> None:
     """Fail closed if the initialized QA verifier belongs to another project."""
     import firebase_admin
 
@@ -189,19 +189,31 @@ def _validate_qa_firebase_project(expected: str) -> None:
 
         app = _get_firebase_app()
     if app.project_id != expected:
-        raise RuntimeError("QA Firebase verifier project does not match the expected project")
+        raise RuntimeError("Firebase verifier project does not match the expected project")
 
 
 def preflight_qa_database() -> None:
-    """Validate the explicit QA database configuration before pool imports."""
-    if not qa_isolated():
-        return
+    """Check environment and project boundaries before importing database pools."""
     import configparser
+    from pathlib import Path
 
-    path = os.environ.get("REMIHUB_DATABASE_CONFIG")
-    if not path:
-        raise RuntimeError("Isolated QA requires an explicit database configuration")
+    isolated = qa_isolated()
+    expected = os.environ.get("FIREBASE_EXPECTED_PROJECT_ID", "").strip()
+    explicit_path = os.environ.get("REMIHUB_DATABASE_CONFIG")
+    path = Path(explicit_path) if explicit_path else Path(__file__).resolve().parents[2] / "config" / "config.ini"
     config = configparser.ConfigParser(interpolation=None)
-    if not config.read(path) or "Database" not in config:
-        raise RuntimeError("Isolated QA database configuration is unavailable")
-    validate_qa_runtime(config["Database"])
+    config.read(path)
+    database = config["Database"] if "Database" in config else {}
+    database_name = database.get("database", "")
+    qa_project = expected == "remihub-qa" or expected.startswith("demo-")
+    qa_database = bool(re.search(r"(^|[_-])qa([_-]|$)", database_name, re.IGNORECASE))
+    if not isolated and (qa_project or qa_database):
+        raise RuntimeError("QA startup requires explicit isolation")
+    if isolated:
+        if not explicit_path or not database:
+            raise RuntimeError("Isolated QA requires an explicit database configuration")
+        validate_qa_runtime(database)
+    elif expected:
+        if os.environ.get("FIREBASE_AUTH_EMULATOR_HOST"):
+            raise RuntimeError("Production cannot use the Firebase Auth Emulator")
+        _validate_firebase_project(expected)

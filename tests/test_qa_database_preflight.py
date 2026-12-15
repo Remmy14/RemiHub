@@ -10,9 +10,12 @@ from backend.core.qa_isolation import preflight_qa_database
 
 
 class QADatabasePreflightTests(unittest.TestCase):
-    def test_production_mode_does_not_read_qa_configuration(self):
-        with patch("backend.core.qa_isolation.qa_isolated", return_value=False):
+    def test_production_without_project_setting_does_not_initialize_firebase(self):
+        with patch.dict(os.environ, {}, clear=True), patch(
+            "backend.core.qa_isolation.qa_isolated", return_value=False
+        ), patch("backend.core.qa_isolation._validate_firebase_project") as validate:
             preflight_qa_database()
+            validate.assert_not_called()
 
     def test_isolated_qa_requires_explicit_configuration(self):
         with patch("backend.core.qa_isolation.qa_isolated", return_value=True), patch.dict(
@@ -49,3 +52,29 @@ with tempfile.TemporaryDirectory() as d:
 """
         result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_qa_project_requires_isolation_before_pool_import(self):
+        with patch.dict(os.environ, {"FIREBASE_EXPECTED_PROJECT_ID": "remihub-qa"}, clear=True), patch(
+            "backend.core.qa_isolation.qa_isolated", return_value=False
+        ):
+            with self.assertRaisesRegex(RuntimeError, "requires explicit isolation"):
+                preflight_qa_database()
+
+    def test_qa_database_requires_isolation_before_pool_import(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "database.ini"
+            path.write_text("[Database]\nname=test\ndatabase=remihub_qa_synthetic\n")
+            with patch.dict(os.environ, {"REMIHUB_DATABASE_CONFIG": str(path)}, clear=True), patch(
+                "backend.core.qa_isolation.qa_isolated", return_value=False
+            ):
+                with self.assertRaisesRegex(RuntimeError, "requires explicit isolation"):
+                    preflight_qa_database()
+
+    def test_production_rejects_qa_firebase_credentials(self):
+        from types import SimpleNamespace
+
+        with patch.dict(os.environ, {"FIREBASE_EXPECTED_PROJECT_ID": "production-example"}, clear=True), patch(
+            "backend.core.qa_isolation.qa_isolated", return_value=False
+        ), patch("backend.core.firebase_auth._get_firebase_app", return_value=SimpleNamespace(project_id="remihub-qa")):
+            with self.assertRaisesRegex(RuntimeError, "does not match"):
+                preflight_qa_database()
