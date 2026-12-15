@@ -999,6 +999,29 @@ def _backend_deployment_is_active() -> bool:
     return payload["deployment_active"]
 
 
+def _owned_qa_candidate() -> dict | None:
+    """Return the exact current QA owner; absence or failure never excuses drift."""
+    import httpx
+    import os
+
+    base = os.environ.get("REMIHUB_AGENT_API_URL", "http://127.0.0.1:8002").rstrip("/")
+    response = httpx.get(f"{base}/health", timeout=httpx.Timeout(2.0, connect=0.5))
+    response.raise_for_status()
+    payload = response.json()
+    candidate = payload.get("qa_candidate")
+    if payload.get("service") != "remihub-agent" or not isinstance(candidate, dict):
+        return None
+    if (candidate.get("kind") not in {"agent", "manual"}
+        or not isinstance(candidate.get("owner_id"), str)
+        or not all(isinstance(candidate.get(key), str) and _is_commit_hash(candidate[key])
+                   for key in ("candidate_commit", "candidate_tree", "baseline"))
+        or not isinstance(candidate.get("candidate_digest"), str)
+        or len(candidate["candidate_digest"]) != 64
+        or any(c not in "0123456789abcdef" for c in candidate["candidate_digest"])):
+        return None
+    return candidate
+
+
 def _first_mismatch_message(mismatches: list[HealthDependencyCheck]) -> str:
     first = mismatches[0]
     if first.id == "deployment-baseline-github-main":
@@ -1057,10 +1080,30 @@ def evaluate_deployment_baseline_parity_component(
             dependencies=checks,
         )
 
+    # A QA candidate is expected to differ only when both observed QA surfaces
+    # match the same durable owner and that owner was based on this production baseline.
+    owned_qa = None
+    try:
+        candidate = _owned_qa_candidate()
+        qa_checks = [check for check in checks if check.id in {
+            "deployment-baseline-qa-source", "deployment-baseline-qa-runtime"}]
+        if (candidate and candidate["baseline"] == baseline and candidate["candidate_commit"] != baseline
+            and len(qa_checks) == 2 and all(check.status == HealthStatus.HEALTHY
+                and check.observed == candidate["candidate_commit"] for check in qa_checks)):
+            owned_qa = candidate["candidate_commit"]
+    except Exception:
+        pass
+
     normalized: list[HealthDependencyCheck] = []
     mismatches: list[HealthDependencyCheck] = []
     for check in checks:
-        if check.status == HealthStatus.DEGRADED:
+        if (owned_qa and check.id in {"deployment-baseline-qa-source", "deployment-baseline-qa-runtime"}
+                and check.status == HealthStatus.HEALTHY and check.observed == owned_qa):
+            normalized.append(check.model_copy(update={
+                "status": HealthStatus.HEALTHY, "expected": owned_qa,
+                "message": f"{check.name} matches the owned QA candidate",
+            }))
+        elif check.status == HealthStatus.DEGRADED:
             mismatch = check.model_copy(
                 update={
                     "status": HealthStatus.DEGRADED,
@@ -1119,7 +1162,8 @@ def evaluate_deployment_baseline_parity_component(
         group=HealthComponentGroup.CORE,
         kind=HealthComponentKind.COMPOSITE,
         status=HealthStatus.HEALTHY,
-        message="Backend deployment baseline identities are converged.",
+        message=("Production baseline is converged; QA contains the owned candidate."
+                 if owned_qa else "Backend deployment baseline identities are converged."),
         checked_at=checked_at,
         dependencies=normalized,
     )

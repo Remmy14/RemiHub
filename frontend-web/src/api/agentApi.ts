@@ -133,6 +133,11 @@ export type AgentCardSummary = {
   blocked_until: string | null;
   created_by: string;
   closed_at: string | null;
+  qa_candidate_owned: boolean;
+  qa_candidate_commit: string | null;
+  qa_candidate_tree: string | null;
+  qa_candidate_digest: string | null;
+  qa_portal_url: string | null;
   created_at: string;
   updated_at: string;
   latest_run: AgentLatestRun | null;

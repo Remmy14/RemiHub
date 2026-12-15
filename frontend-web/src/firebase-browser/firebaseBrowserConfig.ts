@@ -1,4 +1,5 @@
 import rawConfig from "./firebaseBrowserConfig.json";
+import qaConfig from "./firebaseBrowserConfig.qa.json";
 
 export type FirebaseBrowserConfig = {
   apiKey: string;
@@ -42,21 +43,22 @@ export function validateFirebaseBrowserConfig(
   };
 }
 
+const defaultConfig = import.meta.env.MODE === "qa" ? qaConfig : rawConfig;
 const buildConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY ?? rawConfig.apiKey,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ?? rawConfig.authDomain,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID ?? rawConfig.projectId,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ?? rawConfig.storageBucket,
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY ?? defaultConfig.apiKey,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ?? defaultConfig.authDomain,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID ?? defaultConfig.projectId,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ?? defaultConfig.storageBucket,
   messagingSenderId:
-    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID ?? rawConfig.messagingSenderId,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID ?? rawConfig.appId,
+    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID ?? defaultConfig.messagingSenderId,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID ?? defaultConfig.appId,
 };
 
 export const firebaseBrowserConfig = validateFirebaseBrowserConfig(buildConfig);
 
 if (
   import.meta.env.MODE === "qa" &&
-  firebaseBrowserConfig.projectId !== "remihub-qa" && !/^remihub-qa-[a-z0-9-]+$/.test(firebaseBrowserConfig.projectId)
+  firebaseBrowserConfig.projectId !== "remihub-qa"
 ) {
   throw new Error("QA builds require the dedicated QA Firebase project.");
 }

@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import firebaseBrowserConfig from './src/firebase-browser/firebaseBrowserConfig.json' with { type: 'json' }
+import qaFirebaseBrowserConfig from './src/firebase-browser/firebaseBrowserConfig.qa.json' with { type: 'json' }
 
 const requiredFirebaseBrowserConfigKeys = [
   'apiKey',
@@ -28,8 +29,9 @@ function firebaseBuildModeGuard() {
   return {
     name: 'remihub-firebase-build-mode-guard',
     configResolved(config: { mode: string; env: Record<string, string> }) {
-      const projectId = config.env.VITE_FIREBASE_PROJECT_ID ?? firebaseBrowserConfig.projectId
-      if (config.mode === 'qa' && projectId !== "remihub-qa" && !/^remihub-qa-[a-z0-9-]+$/.test(projectId)) {
+      const projectId = config.env.VITE_FIREBASE_PROJECT_ID ??
+        (config.mode === 'qa' ? qaFirebaseBrowserConfig.projectId : firebaseBrowserConfig.projectId)
+      if (config.mode === 'qa' && projectId !== "remihub-qa") {
         throw new Error('QA builds require the dedicated QA Firebase project.')
       }
       if (config.mode === 'qa-emulator' && projectId !== 'demo-remihub-qa-poc') {

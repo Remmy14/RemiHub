@@ -610,7 +610,9 @@ function ActionPanel({
             type="button"
           >
             {actionInProgress === action ? "Submitting..." : action === AgentActions.CONTINUE_CORRECTIONS && card.status === "review_ready"
-              ? "Request Implementation Corrections" : actionLabel(action)}
+              ? "Request Implementation Corrections"
+              : action === AgentActions.APPROVE_DEPLOYMENT && card.qa_candidate_owned
+                ? "Authorize Production Deployment" : actionLabel(action)}
           </button>
         ))}
       </div>
@@ -628,7 +630,7 @@ function ActionPanel({
               : pendingAction === AgentActions.RETRY_REVIEW
               ? "Retry the same frozen candidate. This does not consume a correction cycle. Previous execution errors remain in history; deployment still requires an independent approval and separate human approval."
               : humanAcceptanceCorrection
-              ? "Describe what you want changed after reviewing the approved candidate. This sends the same card back to implementation and invalidates approval for this candidate."
+              ? "Describe what you want changed after testing the QA candidate. This sends the same card back through implementation, trusted validation, QA deployment and independent review. Previous approval evidence is invalidated."
               : "Review the current card state before confirming this lifecycle action."}
           </p>
           {requestingRevision && <div className="mt-3 space-y-3">
@@ -867,6 +869,16 @@ function DetailHeader({ card }: { card: AgentCardDetail }) {
         </div>
       </div>
 
+      {card.qa_candidate_owned && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-emerald-200 bg-white p-3">
+          <div className="text-sm text-slate-700">
+            <div className="font-bold text-emerald-900">Current QA candidate</div>
+            <div className="font-mono text-xs">{card.qa_candidate_commit ?? "QA deployment in progress"}</div>
+            {card.status === "review_ready" && <div className="mt-1">You can test this candidate before authorizing production. This optional check does not add an approval step.</div>}
+          </div>
+          {card.qa_portal_url && <a href={card.qa_portal_url} target="_blank" rel="noopener noreferrer" className="rounded bg-emerald-700 px-3 py-2 text-sm font-bold text-white">Open QA Portal</a>}
+        </div>
+      )}
       {card.blocked_reason && (
         <div className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-900">
           Blocked: {card.blocked_reason}

@@ -993,6 +993,11 @@ class ServiceHealthDeploymentBaselineParityTests(unittest.TestCase):
     BASE = "a" * 40
     OTHER = "b" * 40
 
+    def setUp(self):
+        self.owned_qa = patch.object(health, "_owned_qa_candidate", return_value=None)
+        self.owned_qa.start()
+        self.addCleanup(self.owned_qa.stop)
+
     def observation_payload(
         self,
         *,
@@ -1088,6 +1093,49 @@ class ServiceHealthDeploymentBaselineParityTests(unittest.TestCase):
         self.assertEqual(qa_runtime.status, HealthStatus.DEGRADED)
         self.assertEqual(qa_runtime.expected, self.BASE)
         self.assertEqual(qa_runtime.observed, self.OTHER)
+
+    @patch("backend.services.service_health_service._backend_deployment_is_active", return_value=False)
+    def test_only_exact_owned_qa_surfaces_may_differ(self, _active):
+        payload=self.observation_payload(qa_runtime=self.OTHER)
+        for row in payload["observations"]:
+            if row["id"] == "qa-source":
+                row["commit"] = self.OTHER
+        path=self.write_observation(payload)
+        owner={"kind":"agent","owner_id":"fixture","baseline":self.BASE,
+               "candidate_commit":self.OTHER,"candidate_tree":"c"*40,"candidate_digest":"d"*64}
+        with patch.object(health,"DEPLOYMENT_BASELINE_OBSERVATION_PATH",path), \
+             patch.object(health,"_owned_qa_candidate",return_value=owner):
+            component=health.evaluate_deployment_baseline_parity_component(datetime.now(timezone.utc))
+        self.assertEqual(component.status,HealthStatus.HEALTHY)
+        self.assertIn("owned candidate",component.message)
+        for row in payload["observations"]:
+            if row["id"] == "production-source":
+                row["commit"] = self.OTHER
+        path=self.write_observation(payload)
+        with patch.object(health,"DEPLOYMENT_BASELINE_OBSERVATION_PATH",path), \
+             patch.object(health,"_owned_qa_candidate",return_value=owner):
+            component=health.evaluate_deployment_baseline_parity_component(datetime.now(timezone.utc))
+        self.assertEqual(component.status,HealthStatus.DEGRADED)
+
+    @patch("backend.services.service_health_service._backend_deployment_is_active", return_value=False)
+    def test_partial_or_wrong_baseline_qa_owner_does_not_hide_drift(self, _active):
+        payload=self.observation_payload(qa_runtime=self.OTHER)
+        path=self.write_observation(payload)
+        owner={"kind":"manual","owner_id":"fixture","baseline":self.BASE,
+               "candidate_commit":self.OTHER,"candidate_tree":"c"*40,"candidate_digest":"d"*64}
+        with patch.object(health,"DEPLOYMENT_BASELINE_OBSERVATION_PATH",path), \
+             patch.object(health,"_owned_qa_candidate",return_value=owner):
+            component=health.evaluate_deployment_baseline_parity_component(datetime.now(timezone.utc))
+        self.assertEqual(component.status,HealthStatus.DEGRADED)
+        for row in payload["observations"]:
+            if row["id"] == "qa-source":
+                row["commit"] = self.OTHER
+        owner["baseline"]="e"*40
+        path=self.write_observation(payload)
+        with patch.object(health,"DEPLOYMENT_BASELINE_OBSERVATION_PATH",path), \
+             patch.object(health,"_owned_qa_candidate",return_value=owner):
+            component=health.evaluate_deployment_baseline_parity_component(datetime.now(timezone.utc))
+        self.assertEqual(component.status,HealthStatus.DEGRADED)
 
     def test_missing_sanitized_observation_is_unknown(
         self,
