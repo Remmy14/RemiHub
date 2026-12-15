@@ -200,6 +200,8 @@ def preflight_qa_database() -> None:
     isolated = qa_isolated()
     expected = os.environ.get("FIREBASE_EXPECTED_PROJECT_ID", "").strip()
     explicit_path = os.environ.get("REMIHUB_DATABASE_CONFIG")
+    if isolated and not explicit_path:
+        raise RuntimeError("Isolated QA requires an explicit database configuration")
     config = load_config(resolve_database_config_path(Path(__file__).resolve().parents[2] / "config" / "config.ini"))
     database = config.get("Database", config)
     database_name = database.get("database", "")
@@ -208,8 +210,6 @@ def preflight_qa_database() -> None:
     if not isolated and (qa_project or qa_database):
         raise RuntimeError("QA startup requires explicit isolation")
     if isolated:
-        if not explicit_path:
-            raise RuntimeError("Isolated QA requires an explicit database configuration")
         validate_qa_runtime(database)
     else:
         auth_mode = os.environ.get("REMIHUB_AUTH_MODE", "required").strip().lower()

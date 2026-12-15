@@ -44,6 +44,15 @@ async def run_file_operation_inline(func, *args, **kwargs):
 class PortalModuleIconsHttpTests(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
+        import json, tempfile
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        private_key = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+        cls._synthetic_firebase = tempfile.NamedTemporaryFile(mode="w", suffix=".json")
+        cls.addClassCleanup(cls._synthetic_firebase.close)
+        json.dump({"type": "service_account", "project_id": "synthetic-test-project", "private_key_id": "synthetic", "private_key": private_key, "client_email": "test@synthetic-test-project.iam.gserviceaccount.com", "client_id": "123456789", "token_uri": "https://oauth2.googleapis.com/token"}, cls._synthetic_firebase)
+        cls._synthetic_firebase.flush()
         import tempfile
         cls._synthetic_env_file = tempfile.NamedTemporaryFile(mode="w", suffix=".env")
         cls.addClassCleanup(cls._synthetic_env_file.close)
@@ -92,12 +101,7 @@ class PortalModuleIconsHttpTests(unittest.IsolatedAsyncioTestCase):
         )
         with patch.dict(
             os.environ,
-            {
-                "REMIHUB_CONFIG_FILE": str(config),
-                "REMIHUB_DATABASE_CONFIG": str(config),
-                "REMIHUB_ENV_FILE": cls._synthetic_env_file.name,
-                "REMIHUB_LOG_DIR": str(cls.runtime / "logs"),
-            },
+            {'REMIHUB_CONFIG_FILE': str(config), 'REMIHUB_DATABASE_CONFIG': str(config), 'REMIHUB_ENV_FILE': cls._synthetic_env_file.name, 'REMIHUB_LOG_DIR': str(cls.runtime / 'logs'), 'REMIHUB_AUTH_MODE': 'required', 'FIREBASE_EXPECTED_PROJECT_ID': 'synthetic-test-project', 'FIREBASE_SERVICE_ACCOUNT_FILE': cls._synthetic_firebase.name},
         ), patch.object(pool, "ThreadedConnectionPool", OfflineThreadedConnectionPool):
             cls.main = importlib.import_module("backend.main")
 

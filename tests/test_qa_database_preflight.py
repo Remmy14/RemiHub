@@ -11,7 +11,7 @@ from backend.core.qa_isolation import preflight_qa_database
 
 class QADatabasePreflightTests(unittest.TestCase):
     def test_default_required_auth_rejects_missing_project(self):
-        with patch.dict(os.environ, {}, clear=True), patch(
+        with patch("backend.config.load_config", return_value={"database": "synthetic_test"}), patch.dict(os.environ, {}, clear=True), patch(
             "backend.core.qa_isolation.qa_isolated", return_value=False
         ):
             with self.assertRaisesRegex(RuntimeError, "requires an expected Firebase project"):
@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as d:
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_qa_project_requires_isolation_before_pool_import(self):
-        with patch.dict(os.environ, {"FIREBASE_EXPECTED_PROJECT_ID": "remihub-qa"}, clear=True), patch(
+        with patch("backend.config.load_config", return_value={"database": "synthetic_test"}), patch.dict(os.environ, {"FIREBASE_EXPECTED_PROJECT_ID": "remihub-qa"}, clear=True), patch(
             "backend.core.qa_isolation.qa_isolated", return_value=False
         ):
             with self.assertRaisesRegex(RuntimeError, "requires explicit isolation"):
@@ -73,7 +73,7 @@ with tempfile.TemporaryDirectory() as d:
     def test_production_rejects_qa_firebase_credentials(self):
         from types import SimpleNamespace
 
-        with patch.dict(os.environ, {"FIREBASE_EXPECTED_PROJECT_ID": "production-example"}, clear=True), patch(
+        with patch("backend.config.load_config", return_value={"database": "synthetic_test"}), patch.dict(os.environ, {"FIREBASE_EXPECTED_PROJECT_ID": "production-example"}, clear=True), patch(
             "backend.core.qa_isolation.qa_isolated", return_value=False
         ), patch("backend.core.firebase_auth._get_firebase_app", return_value=SimpleNamespace(project_id="remihub-qa")):
             with self.assertRaisesRegex(RuntimeError, "does not match"):
