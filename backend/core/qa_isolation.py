@@ -57,13 +57,13 @@ def validate_qa_media(project: str) -> None:
 
 
 def validate_qa_runtime(database: dict) -> None:
-    _validate_qa_firebase_revocation()
     project = os.environ.get("FIREBASE_EXPECTED_PROJECT_ID", "")
     validate_emulator_environment(project)
     if not qa_isolated():
         if project in {"remihub-qa", "demo-remihub-qa-poc"}:
             raise RuntimeError("QA Firebase projects require the isolated QA runtime")
         return
+    _validate_qa_firebase_revocation()
     if project not in {"remihub-qa", "demo-remihub-qa-poc"}:
         raise RuntimeError("Isolated QA requires its dedicated Firebase project")
     if project == "demo-remihub-qa-poc" and not os.environ.get("FIREBASE_AUTH_EMULATOR_HOST"):
@@ -139,6 +139,8 @@ def qa_route_allowed(method: str, path: str) -> bool:
             return True
     route_method = "GET" if method == "HEAD" else method
     # Existing administrator-only enrollment routes operate on the synthetic QA database.
+    if route_method in {"GET", "PUT"} and path == "/auth/landing-page-settings":
+        return True
     if route_method in {"GET", "POST"} and path == "/auth/users":
         return True
     if route_method == "PATCH" and re.fullmatch(
