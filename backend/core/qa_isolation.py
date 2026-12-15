@@ -57,6 +57,7 @@ def validate_qa_media(project: str) -> None:
 
 
 def validate_qa_runtime(database: dict) -> None:
+    _validate_qa_firebase_revocation()
     project = os.environ.get("FIREBASE_EXPECTED_PROJECT_ID", "")
     validate_emulator_environment(project)
     if not qa_isolated():
@@ -83,15 +84,7 @@ def validate_qa_runtime(database: dict) -> None:
 # These routes use the synthetic database only. External Garmin operations,
 # deployment controls and integration routers remain denied by default.
 _LOCAL_ROUTES = {
-    "GET": (
-        r"/fitness/(?:weight-measurements(?:/latest)?|weight-reminder|workout-templates|plan-templates|plan-instances(?:/current)?|scheduled-workouts|training-calendar|today|history)",
-        r"/fitness/workout-templates/[A-Za-z0-9_-]+(?:/completed-workouts)?",
-        r"/fitness/plan-(?:templates|instances)/[A-Za-z0-9_-]+",
-        r"/fitness/(?:recurring-series|scheduled-workouts)/[A-Za-z0-9_-]+(?:/historical-efforts)?",
-        r"/weightlifting/(?:settings|exercises|grid)",
-        r"/weightlifting/exercises/[A-Za-z0-9_-]+/history",
-        r"/portal/preferences/quick-access",
-    ),
+    "GET": ('/fitness/(?:weight-measurements(?:/latest)?|weight-reminder|workout-templates|plan-templates|plan-instances(?:/current)?|scheduled-workouts|training-calendar|today|history)', '/fitness/workout-templates/[A-Za-z0-9_-]+(?:/completed-workouts)?', '/fitness/plan-(?:templates|instances)/[A-Za-z0-9_-]+', '/fitness/(?:recurring-series|scheduled-workouts)/[A-Za-z0-9_-]+(?:/historical-efforts)?', '/weightlifting/(?:settings|exercises|grid)', '/weightlifting/exercises/[A-Za-z0-9_-]+/history', '/portal/preferences/quick-access', '/portal/settings'),
     "POST": (
         r"/fitness/(?:workout-templates|plan-templates|recurring-series(?:/preview)?|scheduled-workouts)",
         r"/fitness/workout-templates/[A-Za-z0-9_-]+/(?:archive|restore)",
@@ -219,3 +212,12 @@ def preflight_qa_database() -> None:
             if os.environ.get("FIREBASE_AUTH_EMULATOR_HOST"):
                 raise RuntimeError("Production cannot use the Firebase Auth Emulator")
             _validate_firebase_project(expected)
+
+
+def _validate_qa_firebase_revocation():
+    emulator = bool(os.environ.get("FIREBASE_AUTH_EMULATOR_HOST"))
+    demo = os.environ.get("FIREBASE_EXPECTED_PROJECT_ID", "").startswith("demo-")
+    if emulator and demo:
+        return
+    if os.environ.get("FIREBASE_CHECK_REVOKED", "true").strip().lower() not in {"1", "true", "yes", "on"}:
+        raise RuntimeError("Permanent QA requires Firebase token revocation checks")
