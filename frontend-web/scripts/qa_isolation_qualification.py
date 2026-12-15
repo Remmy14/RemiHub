@@ -72,12 +72,12 @@ def main():
         else:
             raise RuntimeError("Isolated QA backend did not become ready")
         try:
-            urllib.request.urlopen(portal + "/finance/accounts", timeout=2)
+            urllib.request.urlopen(portal + "/finance/verification/runs", timeout=2)
         except urllib.error.HTTPError as exc:
-            if exc.code != 403:
-                raise RuntimeError("QA route boundary did not reject finance") from exc
+            if exc.code != 403 or json.load(exc).get("detail") != "This operation is unavailable in isolated QA":
+                raise RuntimeError("QA route boundary did not reject finance verification") from exc
         else:
-            raise RuntimeError("QA route boundary allowed finance")
+            raise RuntimeError("QA route boundary allowed finance verification")
         results = []
         for label, width, height in (("desktop", 1440, 1100), ("mobile", 390, 844)):
             browser_env = dict(env, QA_REVIEW_DISPOSABLE="1", QA_REVIEW_URL=portal, QA_REVIEW_EMAIL=email,

@@ -45,11 +45,9 @@ def validate_qa_media(project: str) -> None:
     else:
         raw = os.environ.get("REMIHUB_QA_MEDIA_ROOT")
         if not raw:
-            if any(os.environ.get(key) for key in QA_MEDIA_DIRECTORIES):
-                raise RuntimeError("Disposable QA media requires its own synthetic root")
-            return
+            raise RuntimeError("Disposable QA media requires its own synthetic root")
         root = Path(raw)
-        if (not root.is_absolute() or root.name != "remihub_qa_synthetic_media"
+        if (not root.is_absolute() or root.resolve() != root or root.name != "remihub_qa_synthetic_media"
                 or any(root == p or p in root.parents for p in (Path("/tmp"), Path("/var/tmp"), Path("/run")))):
             raise RuntimeError("Invalid disposable QA media root")
     for key, directory in QA_MEDIA_DIRECTORIES.items():

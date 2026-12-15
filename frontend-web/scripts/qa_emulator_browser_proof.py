@@ -127,8 +127,9 @@ async def main() -> None:
         blocked = sorted(set(blocked_origins))
         if unexpected or blocked:
             raise RuntimeError(f"Browser accessed origins outside the allowlist: {unexpected}")
-        if failed_requests or console_errors or page_errors:
+        if HTTP_FAILURES or failed_requests or console_errors or page_errors:
             raise RuntimeError(json.dumps({
+                "http_failures": HTTP_FAILURES,
                 "failed_requests": failed_requests,
                 "console_errors": console_errors,
                 "page_errors": page_errors,

@@ -125,3 +125,27 @@ def test_qa_media_cannot_point_to_production_or_symlinks(monkeypatch):
     monkeypatch.setenv("REMIHUB_ADVENTURES_MEDIA_ROOT", "/var/lib/remihub/adventures")
     with pytest.raises(RuntimeError):
         validate_qa_runtime(db)
+
+
+def test_disposable_qa_requires_all_synthetic_media_paths(monkeypatch):
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+    db = configure(monkeypatch, "demo-remihub-qa-poc")
+    monkeypatch.setenv("REMIHUB_ALLOW_AUTH_EMULATOR", "1")
+    monkeypatch.setenv("FIREBASE_AUTH_EMULATOR_HOST", "127.0.0.1:9099")
+    with pytest.raises(RuntimeError, match="synthetic root"):
+        validate_qa_runtime(db)
+    with TemporaryDirectory(dir=Path(__file__).resolve().parents[1]) as directory:
+        root = Path(directory) / "remihub_qa_synthetic_media"
+        monkeypatch.setenv("REMIHUB_QA_MEDIA_ROOT", str(root))
+        for key, name in QA_MEDIA_DIRECTORIES.items():
+            monkeypatch.setenv(key, str(root / name))
+        validate_qa_runtime(db)
+        monkeypatch.delenv("REMIHUB_DRINK_TRACKER_MEDIA_ROOT")
+        with pytest.raises(RuntimeError, match="dedicated synthetic"):
+            validate_qa_runtime(db)
+        monkeypatch.setenv("REMIHUB_DRINK_TRACKER_MEDIA_ROOT", str(root / "drink-tracker"))
+        root.mkdir()
+        (root / "adventures").symlink_to(Path(directory))
+        with pytest.raises(RuntimeError, match="dedicated synthetic"):
+            validate_qa_runtime(db)
