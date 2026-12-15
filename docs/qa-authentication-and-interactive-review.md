@@ -89,7 +89,7 @@ Run it only in an isolated reviewer environment with Playwright and its matching
 
 ## Schema and first sign-in
 
-The application migration set is not a clean-install bootstrap: early migrations alter legacy base tables. Isolated qualification uses a synthetic base schema and only the migration subset needed for this workflow; no live QA records are copied. The first Auth Emulator browser pass exposed concurrent first sign-in requests. User enrollment now uses a conflict-safe insert keyed by Firebase UID, preserving email verification and authorization checks.
+First-time administrator enrollment can encounter a conflict when multiple requests arrive concurrently. Retry sign-in if enrollment fails.
 
 
 ## Human acceptance and production authorization

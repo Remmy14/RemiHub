@@ -77,6 +77,7 @@ def validate_qa_runtime(database: dict) -> None:
             or database.get("host") not in {"127.0.0.1", "::1"}):
         raise RuntimeError("Isolated QA requires its named loopback synthetic database")
     validate_qa_media(project)
+    _validate_qa_firebase_project(os.environ["FIREBASE_EXPECTED_PROJECT_ID"])
 
 
 # These routes use the synthetic database only. External Garmin operations,
@@ -172,3 +173,20 @@ class QARouteBoundary:
             await send({"type": "websocket.close", "code": 1008})
             return
         await self.app(scope, receive, send)
+
+
+def _validate_qa_firebase_project(expected: str) -> None:
+    """Fail closed if the initialized QA verifier belongs to another project."""
+    import firebase_admin
+
+    if os.environ.get("FIREBASE_AUTH_EMULATOR_HOST"):
+        try:
+            app = firebase_admin.get_app()
+        except ValueError:
+            app = firebase_admin.initialize_app(options={"projectId": expected})
+    else:
+        from backend.core.firebase_auth import _get_firebase_app
+
+        app = _get_firebase_app()
+    if app.project_id != expected:
+        raise RuntimeError("QA Firebase verifier project does not match the expected project")
