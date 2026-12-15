@@ -34,6 +34,21 @@ function firebaseBuildModeGuard() {
       if (config.mode === 'qa' && projectId !== "remihub-qa") {
         throw new Error('QA builds require the dedicated QA Firebase project.')
       }
+      if (config.mode === 'qa') {
+        const keys = {
+          VITE_FIREBASE_API_KEY: 'apiKey',
+          VITE_FIREBASE_AUTH_DOMAIN: 'authDomain',
+          VITE_FIREBASE_PROJECT_ID: 'projectId',
+          VITE_FIREBASE_STORAGE_BUCKET: 'storageBucket',
+          VITE_FIREBASE_MESSAGING_SENDER_ID: 'messagingSenderId',
+          VITE_FIREBASE_APP_ID: 'appId',
+        } as const
+        for (const [envKey, key] of Object.entries(keys)) {
+          if (config.env[envKey] !== undefined && config.env[envKey] !== qaFirebaseBrowserConfig[key]) {
+            throw new Error('QA builds require the registered QA Firebase configuration.')
+          }
+        }
+      }
       if (config.mode === 'qa-emulator' && projectId !== 'demo-remihub-qa-poc') {
         throw new Error('The isolated Auth Emulator build requires demo-remihub-qa-poc.')
       }

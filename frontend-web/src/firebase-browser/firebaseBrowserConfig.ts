@@ -58,9 +58,10 @@ export const firebaseBrowserConfig = validateFirebaseBrowserConfig(buildConfig);
 
 if (
   import.meta.env.MODE === "qa" &&
-  firebaseBrowserConfig.projectId !== "remihub-qa"
+  Object.keys(qaConfig).some((key) =>
+    firebaseBrowserConfig[key as keyof FirebaseBrowserConfig] !== qaConfig[key as keyof typeof qaConfig])
 ) {
-  throw new Error("QA builds require the dedicated QA Firebase project.");
+  throw new Error("QA builds require the registered QA Firebase configuration.");
 }
 
 if (
