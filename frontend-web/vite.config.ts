@@ -75,7 +75,7 @@ const originalConfig: UserConfigExport = defineConfig(() => {
 export default async function guardedConfig(env: ConfigEnv) {
   if (env.command === "build" && !["qa", "qa-emulator"].includes(env.mode)) {
     const overrides = loadEnv(env.mode, process.cwd(), "VITE_FIREBASE_")
-    if (Object.values(overrides).some(Boolean)) {
+    if (Object.keys(overrides).length > 0) {
       throw new Error("Production builds must use the bundled production Firebase configuration. Remove VITE_FIREBASE_ overrides.")
     }
   }

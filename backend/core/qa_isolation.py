@@ -212,7 +212,8 @@ def preflight_qa_database() -> None:
             raise RuntimeError("Isolated QA requires an explicit database configuration")
         validate_qa_runtime(database)
     else:
-        if not expected and os.environ.get("REMIHUB_AUTH_MODE"):
+        auth_mode = os.environ.get("REMIHUB_AUTH_MODE", "required").strip().lower()
+        if not expected and auth_mode == "required":
             raise RuntimeError("Authenticated startup requires an expected Firebase project")
         if expected:
             if os.environ.get("FIREBASE_AUTH_EMULATOR_HOST"):

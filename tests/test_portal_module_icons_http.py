@@ -44,6 +44,9 @@ async def run_file_operation_inline(func, *args, **kwargs):
 class PortalModuleIconsHttpTests(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
+        import tempfile
+        cls._synthetic_env_file = tempfile.NamedTemporaryFile(mode="w", suffix=".env")
+        cls.addClassCleanup(cls._synthetic_env_file.close)
         cls.temporary = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.temporary.cleanup)
         cls.runtime = Path(cls.temporary.name)
@@ -92,7 +95,7 @@ class PortalModuleIconsHttpTests(unittest.IsolatedAsyncioTestCase):
             {
                 "REMIHUB_CONFIG_FILE": str(config),
                 "REMIHUB_DATABASE_CONFIG": str(config),
-                "REMIHUB_ENV_FILE": str(cls.runtime / "missing.env"),
+                "REMIHUB_ENV_FILE": cls._synthetic_env_file.name,
                 "REMIHUB_LOG_DIR": str(cls.runtime / "logs"),
             },
         ), patch.object(pool, "ThreadedConnectionPool", OfflineThreadedConnectionPool):

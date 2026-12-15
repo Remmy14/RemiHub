@@ -1,10 +1,16 @@
 
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 
 _qa_preflight_env_file = os.environ.get("REMIHUB_ENV_FILE")
+_qa_default_env_file = Path(__file__).resolve().parents[1] / "config" / "remihub.env"
 if _qa_preflight_env_file:
+    if not Path(_qa_preflight_env_file).is_file():
+        raise RuntimeError("Configured environment file is unavailable")
     load_dotenv(_qa_preflight_env_file, override=False)
+elif _qa_default_env_file.is_file():
+    load_dotenv(_qa_default_env_file, override=False)
 
 from backend.core.qa_isolation import preflight_qa_database
 

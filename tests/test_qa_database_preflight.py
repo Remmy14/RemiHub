@@ -10,12 +10,12 @@ from backend.core.qa_isolation import preflight_qa_database
 
 
 class QADatabasePreflightTests(unittest.TestCase):
-    def test_production_without_project_setting_does_not_initialize_firebase(self):
+    def test_default_required_auth_rejects_missing_project(self):
         with patch.dict(os.environ, {}, clear=True), patch(
             "backend.core.qa_isolation.qa_isolated", return_value=False
-        ), patch("backend.core.qa_isolation._validate_firebase_project") as validate:
-            preflight_qa_database()
-            validate.assert_not_called()
+        ):
+            with self.assertRaisesRegex(RuntimeError, "requires an expected Firebase project"):
+                preflight_qa_database()
 
     def test_isolated_qa_requires_explicit_configuration(self):
         with patch("backend.core.qa_isolation.qa_isolated", return_value=True), patch.dict(
@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory() as d:
                 preflight_qa_database()
 
     def test_authenticated_startup_requires_expected_project(self):
-        with patch.dict(os.environ, {"REMIHUB_AUTH_MODE": "firebase"}, clear=True), patch(
+        with patch.dict(os.environ, {"REMIHUB_AUTH_MODE": "required"}, clear=True), patch(
             "backend.core.qa_isolation.qa_isolated", return_value=False
         ), patch("backend.config.resolve_database_config_path"), patch("backend.config.load_config", return_value={"database": "production"}):
             with self.assertRaisesRegex(RuntimeError, "requires an expected Firebase project"):
@@ -121,4 +121,36 @@ else:
 """
             env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": os.environ.get("PYTHONPATH", os.getcwd()), "REMIHUB_ENV_FILE": str(env_file)}
             result = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_default_environment_file_is_loaded_before_preflight(self):
+        import shutil
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "backend").mkdir()
+            (root / "backend" / "__init__.py").write_text("")
+            shutil.copyfile(Path(__file__).resolve().parents[1] / "backend" / "main.py", root / "backend" / "main.py")
+            (root / "config").mkdir()
+            (root / "config" / "remihub.env").write_text("FIREBASE_EXPECTED_PROJECT_ID=remihub-qa\n")
+            script = """
+import os, runpy, sys, types
+core = types.ModuleType("backend.core")
+core.__path__ = []
+isolation = types.ModuleType("backend.core.qa_isolation")
+def stop():
+    assert os.environ.get("FIREBASE_EXPECTED_PROJECT_ID") == "remihub-qa"
+    raise StopIteration()
+isolation.preflight_qa_database = stop
+sys.modules["backend.core"] = core
+sys.modules["backend.core.qa_isolation"] = isolation
+try:
+    runpy.run_module("backend.main")
+except StopIteration:
+    pass
+else:
+    raise AssertionError("preflight was not called")
+"""
+            env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(root)}
+            result = subprocess.run([sys.executable, "-c", script], cwd=root, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)

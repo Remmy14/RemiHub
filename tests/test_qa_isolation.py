@@ -81,22 +81,30 @@ class QaBoundaryTests(unittest.TestCase):
         self.setenv('REMIHUB_ALLOW_AUTH_EMULATOR', '1')
         self.setenv('FIREBASE_AUTH_EMULATOR_HOST', '127.0.0.1:9099')
         self.setenv('FIREBASE_CHECK_REVOKED', 'false')
-        app = firebase_admin.initialize_app(options={'projectId': 'demo-remihub-qa-poc'})
-        self.setattr(auth, '_firebase_app', None)
-
-        def token(project):
-
-            def encode(value):
-                return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip('=')
-            now = int(time.time())
-            return encode({'alg': 'none', 'typ': 'JWT'}) + '.' + encode({'aud': project, 'iss': 'https://securetoken.google.com/' + project, 'sub': 'synthetic-user', 'iat': now, 'exp': now + 3600, 'auth_time': now, 'firebase': {'sign_in_provider': 'password'}}) + '.'
-        try:
-            assert auth.verify_firebase_id_token(token('demo-remihub-qa-poc'))['uid'] == 'synthetic-user'
-            with self.assertRaises(firebase_admin.auth.InvalidIdTokenError):
-                auth.verify_firebase_id_token(token('remihub-33a90'))
-        finally:
-            firebase_admin.delete_app(app)
+        app = firebase_admin.initialize_app(options={'projectId': 'demo-remihub-qa-poc'}, name='qa-boundary-test')
+        from firebase_admin import auth as admin_auth
+        original_verify = admin_auth.verify_id_token
+        def verify_with_test_app(token, *args, **kwargs):
+            kwargs["app"] = app
+            return original_verify(token, *args, **kwargs)
+        with qa_project_patch("backend.core.firebase_auth._firebase_app", app), qa_project_patch(
+            "firebase_admin.auth.verify_id_token", side_effect=verify_with_test_app
+        ):
             self.setattr(auth, '_firebase_app', None)
+
+            def token(project):
+
+                def encode(value):
+                    return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip('=')
+                now = int(time.time())
+                return encode({'alg': 'none', 'typ': 'JWT'}) + '.' + encode({'aud': project, 'iss': 'https://securetoken.google.com/' + project, 'sub': 'synthetic-user', 'iat': now, 'exp': now + 3600, 'auth_time': now, 'firebase': {'sign_in_provider': 'password'}}) + '.'
+            try:
+                assert auth.verify_firebase_id_token(token('demo-remihub-qa-poc'))['uid'] == 'synthetic-user'
+                with self.assertRaises(firebase_admin.auth.InvalidIdTokenError):
+                    auth.verify_firebase_id_token(token('remihub-33a90'))
+            finally:
+                firebase_admin.delete_app(app)
+                self.setattr(auth, '_firebase_app', None)
 
     def test_qa_media_cannot_point_to_production_or_symlinks(self):
         db = configure(self)
