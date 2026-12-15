@@ -24,6 +24,7 @@ class QaFirebaseBoundaryTests(unittest.TestCase):
         with patch.dict("os.environ", {"FIREBASE_CHECK_REVOKED": "false"}, clear=True):
             qa_isolation.validate_qa_runtime(None)
 
+    @patch.dict("os.environ", {"REMIHUB_QA_ISOLATED": "1"})
     def test_landing_settings_methods_pass_route_boundary(self):
         import asyncio
 
@@ -70,3 +71,33 @@ class QaFirebaseBoundaryTests(unittest.TestCase):
             with patch.dict("os.environ", env, clear=True), patch.object(qa_isolation, "validate_qa_runtime"):
                 with self.assertRaises(RuntimeError):
                     qa_isolation.preflight_qa_database()
+
+
+class QaPortalUserBoundaryTests(unittest.TestCase):
+    @patch.dict("os.environ", {"REMIHUB_QA_ISOLATED": "1"})
+    def test_user_management_page_is_read_only_at_boundary(self):
+        import asyncio
+
+        async def endpoint(scope, receive, send):
+            await send({"type": "http.response.start", "status": 204, "headers": []})
+            await send({"type": "http.response.body", "body": b""})
+
+        async def check(path, method):
+            messages = []
+
+            async def send(message):
+                messages.append(message)
+
+            async def receive():
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            scope = {"type": "http", "method": method, "path": path, "headers": [], "query_string": b""}
+            await qa_isolation.QARouteBoundary(endpoint)(scope, receive, send)
+            return messages[0]["status"]
+
+        for path in ("/portal/users", "/portal/users/123"):
+            for method in ("GET", "HEAD"):
+                with self.subTest(path=path, method=method):
+                    self.assertEqual(asyncio.run(check(path, method)), 204)
+        self.assertEqual(asyncio.run(check("/portal/users", "PUT")), 403)
+        self.assertEqual(asyncio.run(check("/portal/unknown", "GET")), 403)

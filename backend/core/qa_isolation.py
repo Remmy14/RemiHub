@@ -141,6 +141,8 @@ def qa_route_allowed(method: str, path: str) -> bool:
     # Existing administrator-only enrollment routes operate on the synthetic QA database.
     if route_method in {"GET", "PUT"} and path == "/auth/landing-page-settings":
         return True
+    if route_method in {"GET", "HEAD"} and (path == "/portal/users" or path.startswith("/portal/users/")):
+        return True
     if route_method in {"GET", "POST"} and path == "/auth/users":
         return True
     if route_method == "PATCH" and re.fullmatch(
