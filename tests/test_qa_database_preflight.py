@@ -50,7 +50,15 @@ with tempfile.TemporaryDirectory() as d:
     else:
         raise AssertionError("startup did not reject the configuration")
 """
-        result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env={"PATH": os.defpath, "PYTHONPATH": os.getcwd()})
+        result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env={
+            "PATH": os.defpath,
+            "PYTHONPATH": os.getcwd(),
+            "FIREBASE_EXPECTED_PROJECT_ID": "remihub-qa",
+            "REMIHUB_QA_ISOLATED": "1",
+            "REMIHUB_AUTH_MODE": "required",
+            "REMIHUB_ENABLE_BACKGROUND_TASKS": "0",
+            "REMIHUB_QA_EXPECTED_DATABASE": "remihub_qa_synthetic",
+        })
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_qa_project_requires_isolation_before_pool_import(self):
