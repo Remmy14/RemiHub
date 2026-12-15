@@ -86,7 +86,7 @@ def main():
                 QA_REVIEW_SCREENSHOT=str(evidence / (label + ".png")),
                 QA_REVIEW_VIEWPORT_WIDTH=str(width), QA_REVIEW_VIEWPORT_HEIGHT=str(height),
                 QA_REVIEW_RECORD_LABEL="Isolated QA " + label)
-            run = subprocess.run([sys.executable, str(ROOT / "frontend-web/scripts/qa_emulator_browser_proof.py")],
+            run = subprocess.run([sys.executable, str(ROOT / "tests/qualification/qa_emulator_browser_proof.py")],
                                  cwd=ROOT, env=browser_env, capture_output=True, text=True)
             if run.returncode:
                 try:
