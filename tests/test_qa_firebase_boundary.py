@@ -47,3 +47,26 @@ class QaFirebaseBoundaryTests(unittest.TestCase):
         for method in ("GET", "PUT"):
             with self.subTest(method=method):
                 self.assertEqual(asyncio.run(check(method)), 204)
+
+    def test_required_auth_without_explicit_project_is_supported_outside_qa(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.ini"
+            config.write_text("[Database]\nuser=test\npassword=test\nhost=127.0.0.1\nport=5432\ndatabase=synthetic_test\n")
+            env = {"REMIHUB_DATABASE_CONFIG": str(config), "REMIHUB_AUTH_MODE": "required"}
+            with patch.dict("os.environ", env, clear=True):
+                qa_isolation.preflight_qa_database()
+
+    def test_isolated_qa_requires_explicit_project(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.ini"
+            config.write_text("[Database]\nuser=test\npassword=test\nhost=127.0.0.1\nport=5432\ndatabase=synthetic_test\n")
+            env = {"REMIHUB_DATABASE_CONFIG": str(config), "REMIHUB_AUTH_MODE": "required", "REMIHUB_QA_ISOLATED": "true"}
+            with patch.dict("os.environ", env, clear=True), patch.object(qa_isolation, "validate_qa_runtime"):
+                with self.assertRaises(RuntimeError):
+                    qa_isolation.preflight_qa_database()
