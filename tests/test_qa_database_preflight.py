@@ -78,3 +78,47 @@ with tempfile.TemporaryDirectory() as d:
         ), patch("backend.core.firebase_auth._get_firebase_app", return_value=SimpleNamespace(project_id="remihub-qa")):
             with self.assertRaisesRegex(RuntimeError, "does not match"):
                 preflight_qa_database()
+
+    def test_authenticated_startup_requires_expected_project(self):
+        with patch.dict(os.environ, {"REMIHUB_AUTH_MODE": "firebase"}, clear=True), patch(
+            "backend.core.qa_isolation.qa_isolated", return_value=False
+        ), patch("backend.config.resolve_database_config_path"), patch("backend.config.load_config", return_value={"database": "production"}):
+            with self.assertRaisesRegex(RuntimeError, "requires an expected Firebase project"):
+                preflight_qa_database()
+
+    def test_preflight_uses_supported_json_configuration(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "database.json"
+            path.write_text(json.dumps({"database": "remihub_qa_synthetic", "host": "127.0.0.1"}))
+            with patch.dict(os.environ, {"REMIHUB_DATABASE_CONFIG": str(path)}, clear=True), patch(
+                "backend.core.qa_isolation.qa_isolated", return_value=False
+            ):
+                with self.assertRaisesRegex(RuntimeError, "requires explicit isolation"):
+                    preflight_qa_database()
+
+    def test_environment_file_is_loaded_before_database_import(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            config = root / "database.ini"
+            config.write_text("[Database]\nuser=test\npassword=test\nhost=127.0.0.1\nport=5432\ndatabase=synthetic_test\n")
+            env_file = root / "app.env"
+            env_file.write_text(f"FIREBASE_EXPECTED_PROJECT_ID=remihub-qa\nREMIHUB_DATABASE_CONFIG={config}\n")
+            script = """
+import runpy, sys
+class Guard:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "backend.database.database":
+            raise AssertionError("database imported before environment preflight")
+sys.meta_path.insert(0, Guard())
+try:
+    runpy.run_module("backend.main")
+except RuntimeError as exc:
+    assert "requires explicit isolation" in str(exc)
+else:
+    raise AssertionError("QA environment file was not checked")
+"""
+            env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": os.environ.get("PYTHONPATH", os.getcwd()), "REMIHUB_ENV_FILE": str(env_file)}
+            result = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)

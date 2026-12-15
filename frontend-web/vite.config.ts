@@ -1,3 +1,4 @@
+import { loadEnv, type ConfigEnv, type UserConfigExport } from "vite"
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import firebaseBrowserConfig from './src/firebase-browser/firebaseBrowserConfig.json' with { type: 'json' }
@@ -57,7 +58,7 @@ function firebaseBuildModeGuard() {
 }
 
 // https://vite.dev/config/
-export default defineConfig(() => {
+const originalConfig: UserConfigExport = defineConfig(() => {
   validateFirebaseBrowserConfig()
 
   return {
@@ -69,3 +70,14 @@ export default defineConfig(() => {
     },
   }
 })
+
+
+export default async function guardedConfig(env: ConfigEnv) {
+  if (env.command === "build" && !["qa", "qa-emulator"].includes(env.mode)) {
+    const overrides = loadEnv(env.mode, process.cwd(), "VITE_FIREBASE_")
+    if (Object.values(overrides).some(Boolean)) {
+      throw new Error("Production builds must use the bundled production Firebase configuration. Remove VITE_FIREBASE_ overrides.")
+    }
+  }
+  return typeof originalConfig === "function" ? await originalConfig(env) : await originalConfig
+}

@@ -1,4 +1,11 @@
 
+import os
+from dotenv import load_dotenv
+
+_qa_preflight_env_file = os.environ.get("REMIHUB_ENV_FILE")
+if _qa_preflight_env_file:
+    load_dotenv(_qa_preflight_env_file, override=False)
+
 from backend.core.qa_isolation import preflight_qa_database
 
 preflight_qa_database()

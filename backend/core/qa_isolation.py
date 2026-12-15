@@ -193,27 +193,28 @@ def _validate_firebase_project(expected: str) -> None:
 
 
 def preflight_qa_database() -> None:
-    """Check environment and project boundaries before importing database pools."""
-    import configparser
+    """Check the configured database and Firebase project before pool imports."""
     from pathlib import Path
+    from backend.config import load_config, resolve_database_config_path
 
     isolated = qa_isolated()
     expected = os.environ.get("FIREBASE_EXPECTED_PROJECT_ID", "").strip()
     explicit_path = os.environ.get("REMIHUB_DATABASE_CONFIG")
-    path = Path(explicit_path) if explicit_path else Path(__file__).resolve().parents[2] / "config" / "config.ini"
-    config = configparser.ConfigParser(interpolation=None)
-    config.read(path)
-    database = config["Database"] if "Database" in config else {}
+    config = load_config(resolve_database_config_path(Path(__file__).resolve().parents[2] / "config" / "config.ini"))
+    database = config.get("Database", config)
     database_name = database.get("database", "")
     qa_project = expected == "remihub-qa" or expected.startswith("demo-")
     qa_database = bool(re.search(r"(^|[_-])qa([_-]|$)", database_name, re.IGNORECASE))
     if not isolated and (qa_project or qa_database):
         raise RuntimeError("QA startup requires explicit isolation")
     if isolated:
-        if not explicit_path or not database:
+        if not explicit_path:
             raise RuntimeError("Isolated QA requires an explicit database configuration")
         validate_qa_runtime(database)
-    elif expected:
-        if os.environ.get("FIREBASE_AUTH_EMULATOR_HOST"):
-            raise RuntimeError("Production cannot use the Firebase Auth Emulator")
-        _validate_firebase_project(expected)
+    else:
+        if not expected and os.environ.get("REMIHUB_AUTH_MODE"):
+            raise RuntimeError("Authenticated startup requires an expected Firebase project")
+        if expected:
+            if os.environ.get("FIREBASE_AUTH_EMULATOR_HOST"):
+                raise RuntimeError("Production cannot use the Firebase Auth Emulator")
+            _validate_firebase_project(expected)
