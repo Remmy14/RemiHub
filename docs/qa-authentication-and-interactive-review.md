@@ -37,8 +37,8 @@ set `FIREBASE_AUTH_EMULATOR_HOST` or `REMIHUB_ALLOW_AUTH_EMULATOR` for permanent
 QA or production. Never copy production data or integration credentials.
 The runtime checks the project, database name and host, required authentication,
 and disabled background tasks at startup. Its default-deny HTTP boundary
-currently permits the audited Fitness template workflow and required local
-reads only. Other features need explicit route and side-effect review before
+currently permits audited local Fitness, Weightlifting and portal preference
+operations. Garmin and integration routes remain denied. Other features need explicit route and side-effect review before
 they can be exercised in QA. Use OS network restrictions as a second boundary;
 allow only required QA Firebase Auth traffic and local services.
 

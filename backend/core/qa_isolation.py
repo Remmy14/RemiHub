@@ -52,30 +52,57 @@ def validate_qa_runtime(database: dict) -> None:
         raise RuntimeError("Isolated QA requires its named loopback synthetic database")
 
 
+# These routes use the synthetic database only. External Garmin operations,
+# deployment controls and integration routers remain denied by default.
+_LOCAL_ROUTES = {
+    "GET": (
+        r"/fitness/(?:weight-measurements(?:/latest)?|weight-reminder|workout-templates|plan-templates|plan-instances(?:/current)?|scheduled-workouts|training-calendar|today|history)",
+        r"/fitness/workout-templates/[A-Za-z0-9_-]+(?:/completed-workouts)?",
+        r"/fitness/plan-(?:templates|instances)/[A-Za-z0-9_-]+",
+        r"/fitness/(?:recurring-series|scheduled-workouts)/[A-Za-z0-9_-]+(?:/historical-efforts)?",
+        r"/weightlifting/(?:settings|exercises|grid)",
+        r"/weightlifting/exercises/[A-Za-z0-9_-]+/history",
+        r"/portal/preferences/quick-access",
+    ),
+    "POST": (
+        r"/fitness/(?:workout-templates|plan-templates|recurring-series(?:/preview)?|scheduled-workouts)",
+        r"/fitness/workout-templates/[A-Za-z0-9_-]+/(?:archive|restore)",
+        r"/fitness/plan-templates/[A-Za-z0-9_-]+/(?:archive|restore|instances)",
+        r"/fitness/plan-instances/[A-Za-z0-9_-]+/(?:complete|remove-unstarted|remove-remaining|repeat-week)",
+        r"/fitness/recurring-series/[A-Za-z0-9_-]+/remove-remaining",
+        r"/fitness/scheduled-workouts/[A-Za-z0-9_-]+/(?:undo-reschedule|replace-template|complete|skip|reschedule)",
+        r"/weightlifting/exercises(?:/[A-Za-z0-9_-]+/(?:archive|restore))?",
+    ),
+    "PUT": (
+        r"/fitness/(?:weight-measurements|weight-reminder)",
+        r"/fitness/workout-templates/[A-Za-z0-9_-]+/lifting-exercises",
+        r"/fitness/plan-templates/[A-Za-z0-9_-]+/items",
+        r"/weightlifting/(?:settings|exercises/order|entries)",
+        r"/portal/preferences/quick-access",
+    ),
+    "PATCH": (
+        r"/fitness/(?:workout-templates|plan-templates)/[A-Za-z0-9_-]+",
+        r"/weightlifting/(?:exercises|entries)/[A-Za-z0-9_-]+",
+    ),
+    "DELETE": (
+        r"/fitness/scheduled-workouts/[A-Za-z0-9_-]+",
+        r"/weightlifting/entries",
+    ),
+}
+
+
 def qa_route_allowed(method: str, path: str) -> bool:
     if "\\" in path or "//" in path or any(part in {".", ".."} for part in path.split("/")):
         return False
     if method in {"GET", "HEAD"}:
-        if path in {"/", "/auth/me", "/openapi.json", "/favicon.png", "/favicon.ico", "/remihub-favicon.svg",
-                    "/fitness/training-calendar", "/fitness/scheduled-workouts", "/fitness/history",
-                    "/fitness/plan-instances/current", "/weightlifting/exercises"}:
+        if path in {"/", "/auth/me", "/openapi.json", "/favicon.png", "/favicon.ico", "/remihub-favicon.svg"}:
             return True
+        # These paths serve static portal files; the local preference endpoint
+        # is separately listed above.
         if any(path == p or path.startswith(p + "/") for p in ("/portal", "/assets", "/module-icons", "/static")):
             return True
-    # Workout template operations use the synthetic database only. Expand
-    # this list through review when qualifying additional local features.
-    if path == "/fitness/workout-templates":
-        return method in {"GET", "POST"}
-    if not re.fullmatch(r"/fitness/workout-templates/[A-Za-z0-9_-]+(?:/(?:completed-workouts|archive|restore|lifting-exercises))?", path):
-        return False
-    suffix = path.rsplit("/", 1)[-1]
-    if suffix == "completed-workouts":
-        return method == "GET"
-    if suffix in {"archive", "restore"}:
-        return method == "POST"
-    if suffix == "lifting-exercises":
-        return method == "PUT"
-    return method in {"GET", "PATCH"}
+    route_method = "GET" if method == "HEAD" else method
+    return any(re.fullmatch(pattern, path) for pattern in _LOCAL_ROUTES.get(route_method, ()))
 
 
 class QARouteBoundary:
