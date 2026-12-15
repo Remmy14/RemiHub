@@ -1,3 +1,8 @@
+
+from backend.core.qa_isolation import preflight_qa_database
+
+preflight_qa_database()
+
 # Python Imports
 import asyncio
 from contextlib import asynccontextmanager

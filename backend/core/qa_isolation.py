@@ -190,3 +190,18 @@ def _validate_qa_firebase_project(expected: str) -> None:
         app = _get_firebase_app()
     if app.project_id != expected:
         raise RuntimeError("QA Firebase verifier project does not match the expected project")
+
+
+def preflight_qa_database() -> None:
+    """Validate the explicit QA database configuration before pool imports."""
+    if not qa_isolated():
+        return
+    import configparser
+
+    path = os.environ.get("REMIHUB_DATABASE_CONFIG")
+    if not path:
+        raise RuntimeError("Isolated QA requires an explicit database configuration")
+    config = configparser.ConfigParser(interpolation=None)
+    if not config.read(path) or "Database" not in config:
+        raise RuntimeError("Isolated QA database configuration is unavailable")
+    validate_qa_runtime(config["Database"])
