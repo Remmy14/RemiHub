@@ -24,12 +24,27 @@ function validateFirebaseBrowserConfig() {
   }
 }
 
+function firebaseBuildModeGuard() {
+  return {
+    name: 'remihub-firebase-build-mode-guard',
+    configResolved(config: { mode: string; env: Record<string, string> }) {
+      const projectId = config.env.VITE_FIREBASE_PROJECT_ID ?? firebaseBrowserConfig.projectId
+      if (config.mode === 'qa' && projectId !== "remihub-qa" && !/^remihub-qa-[a-z0-9-]+$/.test(projectId)) {
+        throw new Error('QA builds require the dedicated QA Firebase project.')
+      }
+      if (config.mode === 'qa-emulator' && projectId !== 'demo-remihub-qa-poc') {
+        throw new Error('The isolated Auth Emulator build requires demo-remihub-qa-poc.')
+      }
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(() => {
   validateFirebaseBrowserConfig()
 
   return {
-    plugins: [react()],
+    plugins: [react(), firebaseBuildModeGuard()],
     base: '/',
     server: {
       host: '0.0.0.0',

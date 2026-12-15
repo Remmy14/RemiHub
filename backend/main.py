@@ -3,6 +3,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 import logging
+import os
 from pathlib import Path
 import threading
 
@@ -98,7 +99,8 @@ async def lifespan(app: FastAPI):
     adventures_cleanup_task = None
     drink_tracker_cleanup_task = None
     challenges_cleanup_task = None
-    if not TEST_MODE:
+    background_tasks_enabled = os.environ.get("REMIHUB_ENABLE_BACKGROUND_TASKS", "true").strip().lower() not in {"0", "false", "no", "off"}
+    if not TEST_MODE and background_tasks_enabled:
         adventures_cleanup_task = asyncio.create_task(adventures_media.cleanup_loop())
         drink_tracker_cleanup_task = asyncio.create_task(drink_tracker_media.cleanup_loop())
         challenges_cleanup_task = asyncio.create_task(fitness_challenges_media.cleanup_loop())

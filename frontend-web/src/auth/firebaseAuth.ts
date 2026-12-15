@@ -1,6 +1,7 @@
 import { initializeApp } from "firebase/app";
 import {
   getAuth,
+  connectAuthEmulator,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
@@ -27,6 +28,15 @@ type AuthListener = (snapshot: AuthSnapshot) => void;
 
 const app = initializeApp(firebaseBrowserConfig);
 const auth = getAuth(app);
+
+// Emulator wiring is compiled only into the explicitly named isolated QA build.
+// Production and ordinary QA builds continue to use their configured Firebase project.
+if (import.meta.env.MODE === "qa-emulator") {
+  if (firebaseBrowserConfig.projectId !== "demo-remihub-qa-poc") {
+    throw new Error("The QA Auth Emulator build requires the demo project ID.");
+  }
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+}
 
 let currentFirebaseUser: User | null = auth.currentUser;
 let snapshot: AuthSnapshot = {

@@ -528,8 +528,14 @@ export function reviewRevisionForCard(
   const findings = review?.findings;
   if (!card.allowed_actions.includes(AgentActions.CONTINUE_CORRECTIONS) ||
       !run || run.phase !== "review" || run.status !== "succeeded" ||
-      typeof review?.candidate_digest !== "string" || !/^[a-f0-9]{64}$/.test(review.candidate_digest) ||
-      !Array.isArray(findings) || !findings.length) return null;
+      typeof review?.candidate_digest !== "string" || !/^[a-f0-9]{64}$/.test(review.candidate_digest)) return null;
+  const decision = review.decision ?? review.verdict;
+  if (card.status === "review_ready" && decision === "approve") {
+    return notes.trim()
+      ? { review_run_id: run.id, candidate_digest: review.candidate_digest }
+      : null;
+  }
+  if (!Array.isArray(findings) || !findings.length) return null;
   const blockers = findings.map((finding, index) => isBlockingReviewFinding(finding) ? index : -1)
     .filter((index) => index >= 0);
   const selected = blockers.filter((index) => included[index] !== false);

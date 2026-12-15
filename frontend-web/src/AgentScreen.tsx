@@ -559,6 +559,8 @@ function ActionPanel({
   const evidence = latestReview?.independent_review;
   const findings = Array.isArray(evidence?.findings) ? evidence.findings : [];
   const requestingRevision = pendingAction === AgentActions.CONTINUE_CORRECTIONS;
+  const humanAcceptanceCorrection = requestingRevision && card.status === "review_ready" &&
+    (evidence?.decision ?? evidence?.verdict) === "approve";
   const revisionRequest = reviewRevisionForCard(card, decisions, notes);
   const revisionReady = revisionRequest !== null;
 
@@ -607,7 +609,8 @@ function ActionPanel({
             }}
             type="button"
           >
-            {actionInProgress === action ? "Submitting..." : actionLabel(action)}
+            {actionInProgress === action ? "Submitting..." : action === AgentActions.CONTINUE_CORRECTIONS && card.status === "review_ready"
+              ? "Request Implementation Corrections" : actionLabel(action)}
           </button>
         ))}
       </div>
@@ -615,7 +618,7 @@ function ActionPanel({
       {pendingAction && (
         <div className="mt-4 rounded-md border border-slate-200 bg-slate-50 p-3">
           <div className="text-sm font-bold text-slate-900">
-            {actionLabel(pendingAction)}
+            {humanAcceptanceCorrection ? "Request Implementation Corrections" : actionLabel(pendingAction)}
           </div>
           <p className="mt-1 text-sm text-slate-600">
             {pendingAction === AgentActions.CLOSE
@@ -624,6 +627,8 @@ function ActionPanel({
               ? "Explain what failed and how to correct it. A new implementation revision will require fresh deployment approval."
               : pendingAction === AgentActions.RETRY_REVIEW
               ? "Retry the same frozen candidate. This does not consume a correction cycle. Previous execution errors remain in history; deployment still requires an independent approval and separate human approval."
+              : humanAcceptanceCorrection
+              ? "Describe what you want changed after reviewing the approved candidate. This sends the same card back to implementation and invalidates approval for this candidate."
               : "Review the current card state before confirming this lifecycle action."}
           </p>
           {requestingRevision && <div className="mt-3 space-y-3">
@@ -649,6 +654,7 @@ function ActionPanel({
             placeholder={
               pendingAction === AgentActions.RETURN_TO_IMPLEMENTATION
                 ? "Required: describe the fix the implementer should make"
+                : humanAcceptanceCorrection ? "Required: describe the changes you want made"
                 : requestingRevision ? "Explain excluded findings, if any" : "Notes (optional)"
             }
             value={notes}

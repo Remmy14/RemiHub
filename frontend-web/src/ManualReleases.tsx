@@ -10,6 +10,7 @@ import {
 import type { ManualRelease } from "./api/agentApi";
 import {
   isLatestManualReleaseRequest,
+  manualReleaseStateLabel,
   nextManualReleaseRequest,
   prependManualRelease,
   replaceManualRelease,
@@ -264,6 +265,11 @@ export default function ManualReleases() {
     retryFailure?.failure_class !== "candidate_failure";
   const canAuthorize = detailFresh && current?.state === "awaiting_production_authorization" &&
     !authorizedIds.current.has(current.id);
+  const qaPortalUrl = "https://qa.remillard.xyz";
+  const candidateAtQa = detailFresh && !!current &&
+    ["web_portal", "backend_and_web"].includes(current.components) &&
+    current.qa_evidence?.status === "succeeded" &&
+    ["qa_ready", "review_queued", "reviewing", "review_blocked", "review_failed", "review_approved", "awaiting_production_authorization"].includes(current.state);
 
   return (
     <section className="space-y-4" aria-label="Manual releases">
@@ -314,7 +320,7 @@ export default function ManualReleases() {
               <button key={item.id} disabled={busy} type="button" onClick={() => void selectRelease(item.id)} className={`mb-2 block w-full rounded border p-3 text-left ${item.id === selected ? "border-blue-500 bg-blue-50" : "border-slate-200"} disabled:opacity-50`}>
                 <span className="block font-semibold">{item.description}</span>
                 <span className="block font-mono text-xs">{item.candidate_commit.slice(0, 12)}</span>
-                <span className="text-xs">{item.state.replace(/_/g, " ")}</span>
+                <span className="text-xs">{manualReleaseStateLabel(item.state)}</span>
               </button>
             ))}
         </section>
@@ -324,14 +330,16 @@ export default function ManualReleases() {
             <div className="flex flex-wrap justify-between gap-3">
               <div>
                 <h3 className="font-bold">{current.description}</h3>
-                <p className="text-sm">{current.components.replace(/_/g, " ")} / {current.state.replace(/_/g, " ")}</p>
+                <p className="text-sm">{current.components.replace(/_/g, " ")} / {manualReleaseStateLabel(current.state)}</p>
               </div>
+              {candidateAtQa && <a href={qaPortalUrl} target="_blank" rel="noopener noreferrer" className="rounded bg-blue-700 px-3 py-2 text-sm font-bold text-white">Open QA Portal</a>}
               {canRetry && <button disabled={busy} type="button" onClick={() => void retry()} className="rounded bg-amber-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Retry stage</button>}
               {canAuthorize && <button disabled={busy} type="button" onClick={() => void authorize()} className="rounded bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Authorize production</button>}
             </div>
             <dl className="grid gap-2 break-all font-mono text-xs sm:grid-cols-2">
               <div><dt>Release ID</dt><dd>{current.id}</dd></div>
-              <div><dt>Candidate</dt><dd>{current.candidate_commit}</dd></div>
+              <div><dt>Candidate deployed to QA for this release</dt><dd>{current.qa_evidence?.status === "succeeded" ? current.candidate_commit : "No qualified candidate"}</dd></div>
+              {candidateAtQa && <div><dt>Human acceptance</dt><dd>Optional desktop or phone review is available before production authorization.</dd></div>}
               <div><dt>Baseline</dt><dd>{current.expected_baseline}</dd></div>
               <div><dt>Tree</dt><dd>{current.candidate_tree}</dd></div>
               <div><dt>Digest</dt><dd>{current.candidate_digest}</dd></div>

@@ -118,6 +118,8 @@ def resolve_authenticated_user(
                         last_login_at
                     )
                     VALUES (%s, %s, %s, 'admin', TRUE, CURRENT_TIMESTAMP)
+                    ON CONFLICT (firebase_uid) DO UPDATE
+                        SET last_login_at = CURRENT_TIMESTAMP
                     RETURNING
                         id,
                         firebase_uid,
