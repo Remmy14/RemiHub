@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as d:
 """
         result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env={
             "PATH": os.defpath,
-            "PYTHONPATH": os.getcwd(),
+            "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
             "FIREBASE_EXPECTED_PROJECT_ID": "remihub-qa",
             "REMIHUB_QA_ISOLATED": "1",
             "REMIHUB_AUTH_MODE": "required",
