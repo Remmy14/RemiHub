@@ -144,6 +144,12 @@ def qa_route_allowed(method: str, path: str) -> bool:
                for module in (*_LOCAL_MODULES, "finance")):
             return True
     route_method = "GET" if method == "HEAD" else method
+    # Existing administrator-only enrollment routes operate on the synthetic QA database.
+    if route_method in {"GET", "POST"} and path == "/auth/users":
+        return True
+    if route_method == "PATCH" and re.fullmatch(
+            r"/auth/users/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", path):
+        return True
     if route_method in {"GET", "POST", "PUT", "PATCH", "DELETE"} and any(
             re.fullmatch(r"/" + module + r"(?:/[A-Za-z0-9_-]+)*", path)
             for module in _LOCAL_MODULES):

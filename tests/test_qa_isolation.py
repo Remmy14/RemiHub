@@ -60,6 +60,9 @@ def test_emulator_requires_explicit_loopback_demo(monkeypatch, host):
 
 
 @pytest.mark.parametrize(("method", "path", "allowed"), [
+    ("GET", "/auth/users", True), ("POST", "/auth/users", True),
+    ("PATCH", "/auth/users/12345678-1234-1234-1234-123456789abc", True),
+    ("PATCH", "/auth/users/not-a-uuid", False), ("DELETE", "/auth/users", False),
     ("GET", "/auth/me", True), ("GET", "/portal/finance", True),
     ("GET", "/portal/fitness/templates", True), ("GET", "/portal/preferences/quick-access", True), ("GET", "/fitness/training-calendar", True),
     ("GET", "/weightlifting/exercises", True), ("POST", "/weightlifting/exercises", True),
