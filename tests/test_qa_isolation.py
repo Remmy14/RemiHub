@@ -5,7 +5,7 @@ import time
 import pytest
 
 from backend.core.qa_isolation import (
-    qa_route_allowed, validate_emulator_environment, validate_qa_runtime,
+    QA_MEDIA_DIRECTORIES, QA_MEDIA_ROOT, qa_route_allowed, validate_emulator_environment, validate_qa_runtime,
 )
 
 
@@ -17,6 +17,12 @@ def configure(monkeypatch, project="remihub-qa"):
     monkeypatch.setenv("FIREBASE_EXPECTED_PROJECT_ID", project)
     monkeypatch.delenv("FIREBASE_AUTH_EMULATOR_HOST", raising=False)
     monkeypatch.delenv("REMIHUB_ALLOW_AUTH_EMULATOR", raising=False)
+    monkeypatch.delenv("REMIHUB_QA_MEDIA_ROOT", raising=False)
+    for key, directory in QA_MEDIA_DIRECTORIES.items():
+        if project == "remihub-qa":
+            monkeypatch.setenv(key, str(QA_MEDIA_ROOT / directory))
+        else:
+            monkeypatch.delenv(key, raising=False)
     return {"host": "127.0.0.1", "database": "remihub_qa_synthetic"}
 
 
@@ -54,7 +60,7 @@ def test_emulator_requires_explicit_loopback_demo(monkeypatch, host):
 
 
 @pytest.mark.parametrize(("method", "path", "allowed"), [
-    ("GET", "/auth/me", True), ("GET", "/portal/finance", False),
+    ("GET", "/auth/me", True), ("GET", "/portal/finance", True),
     ("GET", "/portal/fitness/templates", True), ("GET", "/portal/preferences/quick-access", True), ("GET", "/fitness/training-calendar", True),
     ("GET", "/weightlifting/exercises", True), ("POST", "/weightlifting/exercises", True),
     ("POST", "/fitness/scheduled-workouts/abc/garmin/complete", False),
@@ -66,6 +72,17 @@ def test_emulator_requires_explicit_loopback_demo(monkeypatch, host):
     ("POST", "/rh-storage/scan", False), ("POST", "/notifications", False),
     ("POST", "/agent/cards/approve", False), ("GET", "/health/services", False),
     ("POST", "/fitness/workout-templates/abc/garmin", False),
+    ("GET", "/portal/adventures/trips", True), ("POST", "/adventures/trips", True),
+    ("GET", "/adventures/trips/abc/photos/def/original", True),
+    ("GET", "/adventures/trips/abc/meal-plan", True),
+    ("PUT", "/adventures/trips/abc/meal-plan/2026-12-15/dinner", True),
+    ("POST", "/drink-tracker/drinks", True), ("GET", "/portal/drink-tracker", True),
+    ("POST", "/christmas/years", True), ("GET", "/portal/christmas", True),
+    ("GET", "/portal/fitness-challenges", True), ("POST", "/fitness-challenges", True),
+    ("GET", "/finance/summary", True), ("POST", "/finance/manual-accounts", True),
+    ("PATCH", "/finance/accounts/abc", True), ("GET", "/finance/monitoring", True),
+    ("POST", "/finance/verification/run", False), ("GET", "/finance/verification/runs/abc", False),
+    ("POST", "/adventures/../agent", False), ("POST", "/plex/downloads", False),
     ("GET", "/portal/../finance", False),
 ])
 def test_qa_routes(method, path, allowed):
@@ -96,3 +113,15 @@ def test_firebase_emulator_verifies_project_audience(monkeypatch):
     finally:
         firebase_admin.delete_app(app)
         monkeypatch.setattr(auth, "_firebase_app", None)
+
+def test_qa_media_cannot_point_to_production_or_symlinks(monkeypatch):
+    db = configure(monkeypatch)
+    monkeypatch.setenv("REMIHUB_ADVENTURES_MEDIA_ROOT", "/var/lib/remihub/adventures")
+    with pytest.raises(RuntimeError):
+        validate_qa_runtime(db)
+    db = configure(monkeypatch, "demo-remihub-qa-poc")
+    monkeypatch.setenv("REMIHUB_ALLOW_AUTH_EMULATOR", "1")
+    monkeypatch.setenv("FIREBASE_AUTH_EMULATOR_HOST", "127.0.0.1:9099")
+    monkeypatch.setenv("REMIHUB_ADVENTURES_MEDIA_ROOT", "/var/lib/remihub/adventures")
+    with pytest.raises(RuntimeError):
+        validate_qa_runtime(db)

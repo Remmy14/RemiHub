@@ -134,6 +134,10 @@ def resolve_authenticated_user(
                     (firebase_uid, email, display_name),
                 )
                 row = cur.fetchone()
+                # A concurrent enrollment may have been disabled before this
+                # conflict update acquired the row lock.
+                if row is None or row[5] is not True:
+                    raise InactiveUserError("RemiHub user is inactive")
             else:
                 if row[5] is not True:
                     raise InactiveUserError("RemiHub user is inactive")

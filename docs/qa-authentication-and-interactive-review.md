@@ -36,11 +36,25 @@ separate QA-only database role through a protected configuration file. Do not
 set `FIREBASE_AUTH_EMULATOR_HOST` or `REMIHUB_ALLOW_AUTH_EMULATOR` for permanent
 QA or production. Never copy production data or integration credentials.
 The runtime checks the project, database name and host, required authentication,
-and disabled background tasks at startup. Its default-deny HTTP boundary
-currently permits audited local Fitness, Weightlifting and portal preference
-operations. Garmin and integration routes remain denied. Other features need explicit route and side-effect review before
-they can be exercised in QA. Use OS network restrictions as a second boundary;
-allow only required QA Firebase Auth traffic and local services.
+and disabled background tasks at startup. QA permits local synthetic operations
+for Fitness, Weightlifting, Fitness Challenges, Adventures including Meal Planner,
+Drink Tracker, Christmas Planner and Finance. Account module grants still apply.
+The qualification reviewer starts with Fitness and Weightlifting grants. A QA
+administrator can grant other modules to QA accounts as needed. Finance manual
+accounts retain their administrator requirement.
+
+The boundary denies integration and control routes, including Finance verification,
+Garmin, Plex, RH-Storage and Agent deployment controls. Background workers and
+notifications remain disabled. Finance snapshots need synthetic seed data for
+history and summary screens. Manual account edits do not publish snapshots.
+Other modules remain unavailable until their routes and side effects are
+reviewed. Use OS network restrictions as a second boundary and allow only QA
+Firebase Auth traffic and local services.
+
+Provision private, QA-owned media directories under
+/opt/remihub-agent/deployment/qa/media for adventures, drink-tracker and
+fitness-challenges before starting the service. Their paths are fixed in the QA
+unit and checked at startup. Do not point them at production media.
 
 Enroll the verified Firebase UID as an active non-admin QA member, with
 `fitness` and `weightlifting` module grants for the existing form. Do not add

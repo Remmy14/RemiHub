@@ -3,6 +3,7 @@ import ipaddress
 import os
 import re
 from urllib.parse import urlsplit
+from pathlib import Path
 
 from starlette.responses import JSONResponse
 
@@ -30,6 +31,33 @@ def validate_emulator_environment(project: str) -> None:
         raise RuntimeError("Firebase Auth Emulator must use a loopback IP and port")
 
 
+QA_MEDIA_ROOT = Path("/opt/remihub-agent/deployment/qa/media")
+QA_MEDIA_DIRECTORIES = {
+    "REMIHUB_ADVENTURES_MEDIA_ROOT": "adventures",
+    "REMIHUB_DRINK_TRACKER_MEDIA_ROOT": "drink-tracker",
+    "REMIHUB_FITNESS_CHALLENGES_MEDIA_ROOT": "fitness-challenges",
+}
+
+
+def validate_qa_media(project: str) -> None:
+    if project == "remihub-qa":
+        root = QA_MEDIA_ROOT
+    else:
+        raw = os.environ.get("REMIHUB_QA_MEDIA_ROOT")
+        if not raw:
+            if any(os.environ.get(key) for key in QA_MEDIA_DIRECTORIES):
+                raise RuntimeError("Disposable QA media requires its own synthetic root")
+            return
+        root = Path(raw)
+        if (not root.is_absolute() or root.name != "remihub_qa_synthetic_media"
+                or any(root == p or p in root.parents for p in (Path("/tmp"), Path("/var/tmp"), Path("/run")))):
+            raise RuntimeError("Invalid disposable QA media root")
+    for key, directory in QA_MEDIA_DIRECTORIES.items():
+        expected = root / directory
+        if os.environ.get(key) != str(expected) or expected.resolve() != expected:
+            raise RuntimeError("QA media must use dedicated synthetic directories")
+
+
 def validate_qa_runtime(database: dict) -> None:
     project = os.environ.get("FIREBASE_EXPECTED_PROJECT_ID", "")
     validate_emulator_environment(project)
@@ -50,6 +78,7 @@ def validate_qa_runtime(database: dict) -> None:
             or database.get("database") != expected
             or database.get("host") not in {"127.0.0.1", "::1"}):
         raise RuntimeError("Isolated QA requires its named loopback synthetic database")
+    validate_qa_media(project)
 
 
 # These routes use the synthetic database only. External Garmin operations,
@@ -91,6 +120,17 @@ _LOCAL_ROUTES = {
 }
 
 
+# These routers use the synthetic database and dedicated QA media directories.
+# Other routers remain denied until their side effects have been reviewed.
+_LOCAL_MODULES = ("adventures", "drink-tracker", "christmas", "fitness-challenges")
+_FINANCE_ROUTES = {
+    "GET": (r"/finance/(?:summary|history|accounts|preflight|monitoring|manual-accounts)",
+            r"/finance/manual-accounts/[A-Za-z0-9_-]+"),
+    "POST": (r"/finance/manual-accounts",),
+    "PATCH": (r"/finance/(?:manual-accounts|accounts)/[A-Za-z0-9_-]+",),
+}
+
+
 def qa_route_allowed(method: str, path: str) -> bool:
     if "\\" in path or "//" in path or any(part in {".", ".."} for part in path.split("/")):
         return False
@@ -102,7 +142,16 @@ def qa_route_allowed(method: str, path: str) -> bool:
         if (re.fullmatch(r"/portal(?:/fitness(?:/(?:schedule|calendar|templates|plans|weightlifting))?)?", path)
                 or any(path == p or path.startswith(p + "/") for p in ("/assets", "/module-icons", "/static"))):
             return True
+        if any(re.fullmatch(r"/portal/" + module + r"(?:/[A-Za-z0-9_-]+)*", path)
+               for module in (*_LOCAL_MODULES, "finance")):
+            return True
     route_method = "GET" if method == "HEAD" else method
+    if route_method in {"GET", "POST", "PUT", "PATCH", "DELETE"} and any(
+            re.fullmatch(r"/" + module + r"(?:/[A-Za-z0-9_-]+)*", path)
+            for module in _LOCAL_MODULES):
+        return True
+    if any(re.fullmatch(pattern, path) for pattern in _FINANCE_ROUTES.get(route_method, ())):
+        return True
     return any(re.fullmatch(pattern, path) for pattern in _LOCAL_ROUTES.get(route_method, ()))
 
 

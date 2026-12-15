@@ -277,6 +277,16 @@ class AuthenticatedUserResolutionTests(unittest.TestCase):
         self.conn.rollback.assert_not_called()
 
 
+    def test_concurrent_enrollment_cannot_return_disabled_user(self):
+        inactive_row = ("user-id", "firebase-user-1", "alex@example.com",
+                        "Alex", "admin", False, None, None, None)
+        self.cursor.fetchone.side_effect = [None, None, inactive_row]
+        with patch.dict(os.environ, {"REMIHUB_ADMIN_EMAILS": "alex@example.com"}, clear=True):
+            with self.assertRaises(InactiveUserError):
+                resolve_authenticated_user(self.token, conn=self.conn)
+        self.conn.rollback.assert_called_once_with()
+        self.conn.commit.assert_not_called()
+
     def test_unenrolled_identity_outside_allowlist_is_rejected(self):
         self.cursor.fetchone.return_value = None
 
