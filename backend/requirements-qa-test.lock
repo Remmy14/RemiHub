@@ -1,8 +1,0 @@
-# Isolated QA test tools for Python 3.12.
-# Install alongside backend/requirements-qa-runtime.lock in a development environment.
-# The trusted validator provisions its own protected copy of these dependencies.
-pytest==8.4.2
-iniconfig==2.1.0
-packaging==25.0
-pluggy==1.6.0
-Pygments==2.21.0

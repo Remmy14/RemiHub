@@ -83,7 +83,7 @@ that final permanent-environment check. No live configuration is changed here.
 
 ## Playwright review runner
 
-`frontend-web/scripts/qa_emulator_browser_proof.py` signs in, opens Fitness > Workout Templates, creates a uniquely named synthetic workout template, reloads the portal, verifies persistence, and captures a full-page screenshot. It records console/page errors, failed requests, viewport dimensions, screenshot path, and request origins. It aborts requests outside `QA_REVIEW_ALLOWED_ORIGINS`.
+`tests/qualification/qa_emulator_browser_proof.py` signs in, opens Fitness > Workout Templates, creates a uniquely named synthetic workout template, reloads the portal, verifies persistence, and captures a full-page screenshot. It records console/page errors, failed requests, viewport dimensions, screenshot path, and request origins. It aborts requests outside `QA_REVIEW_ALLOWED_ORIGINS`.
 
 Run it only in an isolated reviewer environment with Playwright and its matching Chromium installed. Use synthetic-only credentials. For a permanent QA review, allow only `https://qa.remillard.xyz` and the required Firebase Auth endpoints; do not include arbitrary wildcards. The runner must not receive candidate source or review-control write permissions. Store screenshot and report outputs in the independent review evidence store.
 
@@ -97,3 +97,7 @@ First-time administrator enrollment can encounter a conflict when multiple reque
 For a web portal release, QA deployment completes before independent review. After the independent reviewer approves, the release waits for the existing separate production authorization. While it waits, the shared release slot stays held so a second candidate cannot overwrite the version under human review. The portal release page shows the candidate commit and an **Open QA Portal** link to `https://qa.remillard.xyz`. Desktop and phone acceptance testing is optional; it does not add another approval state.
 
 A source correction to a manual release is submitted as a new immutable candidate with its own commit, tree, and digest. Agent cards use the existing same-card correction action after approved review; the action requires written instructions, binds to the exact review candidate, returns the card to implementation, and supersedes the prior approval evidence.
+
+## Qualification dependency locks
+
+Export the reviewed locks into a disposable directory with `python tests/qualification/qa_dependency_locks.py /tmp/remihub-qa-locks`. Install from the exported test lock using an isolated virtual environment. The exporter preserves the original pinned contents and hashes.
