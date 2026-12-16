@@ -131,6 +131,79 @@ else:
             result = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_missing_explicit_environment_file_fails_before_preflight(self):
+        import shutil
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "backend").mkdir()
+            (root / "backend" / "__init__.py").write_text("")
+            shutil.copyfile(Path(__file__).resolve().parents[1] / "backend" / "main.py", root / "backend" / "main.py")
+            script = """
+import runpy
+try:
+    runpy.run_module("backend.main")
+except RuntimeError as exc:
+    assert str(exc) == "Configured environment file is unavailable"
+else:
+    raise AssertionError("missing explicit environment file was accepted")
+"""
+            env = {
+                "PATH": os.defpath,
+                "PYTHONPATH": str(root),
+                "REMIHUB_ENV_FILE": str(root / "missing.env"),
+            }
+            result = subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_dev_null_sentinel_disables_default_environment_file(self):
+        import shutil
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "backend").mkdir()
+            (root / "backend" / "__init__.py").write_text("")
+            shutil.copyfile(Path(__file__).resolve().parents[1] / "backend" / "main.py", root / "backend" / "main.py")
+            (root / "config").mkdir()
+            (root / "config" / "remihub.env").write_text("FIREBASE_EXPECTED_PROJECT_ID=must-not-load\n")
+            script = """
+import os, runpy, sys, types
+core = types.ModuleType("backend.core")
+core.__path__ = []
+isolation = types.ModuleType("backend.core.qa_isolation")
+def stop():
+    assert os.environ.get("FIREBASE_EXPECTED_PROJECT_ID") is None
+    raise StopIteration()
+isolation.preflight_qa_database = stop
+sys.modules["backend.core"] = core
+sys.modules["backend.core.qa_isolation"] = isolation
+try:
+    runpy.run_module("backend.main")
+except StopIteration:
+    pass
+else:
+    raise AssertionError("QA database preflight was not reached")
+"""
+            env = {
+                "PATH": os.defpath,
+                "PYTHONPATH": str(root),
+                "REMIHUB_ENV_FILE": os.devnull,
+            }
+            result = subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_default_environment_file_is_loaded_before_preflight(self):
         import shutil
 
