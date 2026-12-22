@@ -333,7 +333,6 @@ Digest: ${target.candidate_digest}`,
   const canAuthorize = !readOnly && detailFresh && !!current &&
     current.allowed_actions?.includes("authorize-production") &&
     !authorizedIds.current.has(current.id);
-    !authorizedIds.current.has(current.id);
   const canCancel = !readOnly && detailFresh && !!current && current.allowed_actions?.includes("cancel");
   const qaPortalUrl = "https://qa.remillard.xyz";
   const candidateAtQa = detailFresh && !!current &&
