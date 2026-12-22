@@ -39,3 +39,15 @@ test("mutation response replaces its matching history row without duplicating it
   assert.deepEqual(replaceManualRelease([queued, other], ready), [ready, other]);
   assert.deepEqual(replaceManualRelease([other], ready), [ready, other]);
 });
+
+test("Manual Releases renders and calls only backend-eligible lifecycle actions", async () => {
+  const fs = await import("node:fs/promises");
+  const ui = await fs.readFile(new URL("../src/ManualReleases.tsx", import.meta.url), "utf8");
+  const api = await fs.readFile(new URL("../src/api/agentApi.ts", import.meta.url), "utf8");
+  assert.match(ui, /current\.allowed_actions\?\.includes\("cancel"\)/);
+  assert.match(ui, /current\.allowed_actions\?\.includes\("retry"\)/);
+  assert.match(ui, /current\.allowed_actions\?\.includes\("authorize-production"\)/);
+  assert.match(ui, /Withdraw release/);
+  assert.match(api, /\/agent\/releases\/\$\{encodeURIComponent\(id\)\}\/cancel/);
+  assert.match(api, /candidate_digest: candidateDigest, notes/);
+});

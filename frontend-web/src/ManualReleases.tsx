@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   authorizeManualReleaseProduction,
+  cancelManualRelease,
   getManualRelease,
   listManualReleases,
   retryManualRelease,
@@ -223,6 +224,49 @@ export default function ManualReleases() {
     }
   };
 
+  const cancel = async () => {
+    const target = current;
+    if (!target || !detailFresh || busyRef.current ||
+        !target.allowed_actions?.includes("cancel")) return;
+    const reason = window.prompt(
+      `Explain why this release should be withdrawn before production starts.
+Candidate: ${target.candidate_commit}
+Digest: ${target.candidate_digest}`,
+    );
+    if (reason === null) return;
+    if (!reason.trim()) {
+      setError("A cancellation reason is required.");
+      return;
+    }
+    if (!window.confirm(`Withdraw release ${target.id} after protected QA reconciliation?`)) return;
+
+    busyRef.current = true;
+    setBusy(true);
+    invalidateReads();
+    setDetailFresh(false);
+    setError(null);
+    setNotice(null);
+    try {
+      try {
+        const result = await cancelManualRelease(target.id, target.candidate_digest, reason.trim());
+        if (result.id !== target.id || result.cancellation_requested !== true) {
+          throw new Error("Cancellation request did not match the selected release.");
+        }
+      } catch (caught) {
+        setError(errorMessage(caught, "Cancellation request failed."));
+        return;
+      }
+      setNotice(`Withdrawal was requested for release ${target.id}. QA will be reconciled before its reservation is released.`);
+      await refresh({
+        force: true,
+        failureMessage: "Withdrawal was requested, but its status could not be refreshed",
+      });
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
   const authorize = async () => {
     const target = current;
     if (!target || !detailFresh || busyRef.current || authorizedIds.current.has(target.id)) return;
@@ -260,11 +304,12 @@ export default function ManualReleases() {
         : current?.state === "production_failed" ? current.production_evidence : null;
   const retryFailure = retryEvidence && typeof retryEvidence.failure === "object"
     ? retryEvidence.failure as Record<string, unknown> : null;
-  const canRetry = detailFresh && !!current &&
-    ["validation_failed", "review_failed", "qa_failed", "production_failed"].includes(current.state) &&
+  const canRetry = detailFresh && !!current && current.allowed_actions?.includes("retry") &&
     retryFailure?.failure_class !== "candidate_failure";
-  const canAuthorize = detailFresh && current?.state === "awaiting_production_authorization" &&
+  const canAuthorize = detailFresh && !!current &&
+    current.allowed_actions?.includes("authorize-production") &&
     !authorizedIds.current.has(current.id);
+  const canCancel = detailFresh && !!current && current.allowed_actions?.includes("cancel");
   const qaPortalUrl = "https://qa.remillard.xyz";
   const candidateAtQa = detailFresh && !!current &&
     ["web_portal", "backend_and_web"].includes(current.components) &&
@@ -334,6 +379,7 @@ export default function ManualReleases() {
               </div>
               {candidateAtQa && <a href={qaPortalUrl} target="_blank" rel="noopener noreferrer" className="rounded bg-blue-700 px-3 py-2 text-sm font-bold text-white">Open QA Portal</a>}
               {canRetry && <button disabled={busy} type="button" onClick={() => void retry()} className="rounded bg-amber-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Retry stage</button>}
+              {canCancel && <button disabled={busy} type="button" onClick={() => void cancel()} className="rounded bg-rose-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Withdraw release</button>}
               {canAuthorize && <button disabled={busy} type="button" onClick={() => void authorize()} className="rounded bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Authorize production</button>}
             </div>
             <dl className="grid gap-2 break-all font-mono text-xs sm:grid-cols-2">

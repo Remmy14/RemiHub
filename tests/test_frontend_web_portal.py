@@ -842,8 +842,11 @@ class FrontendWebPortalTests(unittest.TestCase):
             / "agent_proxy.py"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("Depends(require_admin_principal)", proxy_source)
-        self.assertIn("headers.update(_signed_headers(request, principal, body))", proxy_source)
+        self.assertIn("Depends(require_current_principal)", proxy_source)
+        self.assertIn('principal.role != "admin"', proxy_source)
+        self.assertIn("require_admin_principal(principal)", proxy_source)
+        self.assertIn('"qa_agent_read"', proxy_source)
+        self.assertIn("headers.update(_signed_headers(request, principal, body, role))", proxy_source)
         self.assertIn('"authorization"', proxy_source)
         self.assertNotIn("include_router(agent.router)", proxy_source)
 

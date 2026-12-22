@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import AgentScreen from "./AgentScreen";
+import { canOpenAgent, qaAgentReviewer } from "./agentAccess";
 import AdventuresScreen from "./AdventuresScreen";
 import { AuthProvider, useAuth } from "./auth/AuthProvider";
 import { refreshAuthenticatedUser } from "./auth/firebaseAuth";
@@ -267,6 +268,7 @@ function canAccessModule(
 ): boolean {
   if (module.publicModule) return true;
   if (!user) return false;
+  if (module.id === "agent") return canOpenAgent(user, import.meta.env.MODE);
   if (user.role === "admin" || user.modules.includes("*")) return true;
   if (module.adminOnly) return false;
   return Boolean(module.moduleKey && user.modules.includes(module.moduleKey));
@@ -634,7 +636,7 @@ function PrivateApp() {
   if (path.startsWith("/agent")) {
     return (
       <PortalLayout>
-        <AgentScreen />
+        <AgentScreen readOnly={qaAgentReviewer(user, import.meta.env.MODE)} />
       </PortalLayout>
     );
   }

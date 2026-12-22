@@ -123,9 +123,23 @@ _FINANCE_ROUTES = {
 }
 
 
+_AGENT_READ_UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+
+
+def qa_agent_read_route(method: str, path: str) -> bool:
+    """The exact Agent API intersection approved for isolated QA review."""
+    return method == "GET" and bool(re.fullmatch(
+        rf"/agent/(?:cards|releases)(?:/{_AGENT_READ_UUID})?", path,
+    ))
+
+
 def qa_route_allowed(method: str, path: str) -> bool:
     if "\\" in path or "//" in path or any(part in {".", ".."} for part in path.split("/")):
         return False
+    if path == "/agent":
+        return method == "GET"  # Portal document, not an Agent API route.
+    if path.startswith("/agent/"):
+        return qa_agent_read_route(method, path)
     if method in {"GET", "HEAD"}:
         if path in {"/", "/auth/me", "/openapi.json", "/favicon.png", "/favicon.ico", "/remihub-favicon.svg"}:
             return True

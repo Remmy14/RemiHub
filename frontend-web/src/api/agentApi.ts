@@ -638,6 +638,7 @@ export type ManualRelease = {
   validation_evidence: Record<string,unknown>|null; review_evidence: Record<string,unknown>|null;
   qa_evidence: Record<string,unknown>|null; production_evidence: Record<string,unknown>|null;
   github_sync_evidence: Record<string,unknown>|null; rollback_evidence: Record<string,unknown>|null;
+  allowed_actions?: string[];
   events?: Array<Record<string,unknown>>; authorizations?: Array<Record<string,unknown>>; created_at: string; updated_at: string;
 };
 type ManualResponse = {success:true;data:ManualRelease};
@@ -665,5 +666,18 @@ export async function authorizeManualReleaseProduction(release:ManualRelease):Pr
 export async function retryManualRelease(id:string):Promise<ManualRelease> {
   return (await apiRequest<ManualResponse>(`/agent/releases/${encodeURIComponent(id)}/retry`, {
     method:"POST", body:JSON.stringify({}),
+  })).data;
+}
+
+export async function cancelManualRelease(
+  id: string, candidateDigest: string, notes: string,
+): Promise<{ id: string; state: string; cancellation_requested: boolean; request_id: string }> {
+  type CancellationResponse = {
+    success: true;
+    data: { id: string; state: string; cancellation_requested: boolean; request_id: string };
+  };
+  return (await apiRequest<CancellationResponse>(`/agent/releases/${encodeURIComponent(id)}/cancel`, {
+    method: "POST",
+    body: JSON.stringify({ candidate_digest: candidateDigest, notes }),
   })).data;
 }

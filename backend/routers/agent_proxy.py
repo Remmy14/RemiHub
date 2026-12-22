@@ -8,18 +8,25 @@ import time
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
-from backend.core.auth import AuthenticatedPrincipal, require_admin_principal
+from backend.core.auth import AuthenticatedPrincipal, require_admin_principal, require_current_principal
+from backend.core.qa_isolation import qa_agent_read_route, qa_isolated
 
 router = APIRouter(tags=["Agent integration"])
 _HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
                 "te", "trailers", "transfer-encoding", "upgrade", "host", "content-length"}
 
 
-def _signed_headers(request: Request, principal: AuthenticatedPrincipal, body: bytes) -> dict[str, str]:
-    key_path = os.environ.get("REMIHUB_AGENT_PROXY_KEY_FILE", "").strip()
+def _proxy_setting(suffix: str) -> str:
+    prefix = "REMIHUB_QA_AGENT_" if qa_isolated() else "REMIHUB_AGENT_"
+    return os.environ.get(f"{prefix}{suffix}", "").strip()
+
+
+def _signed_headers(request: Request, principal: AuthenticatedPrincipal, body: bytes,
+                    role: str | None = None) -> dict[str, str]:
+    key_path = _proxy_setting("PROXY_KEY_FILE")
     if not key_path:
         raise HTTPException(status_code=503, detail="Agent service unavailable")
     try:
@@ -27,7 +34,7 @@ def _signed_headers(request: Request, principal: AuthenticatedPrincipal, body: b
     except OSError as exc:
         raise HTTPException(status_code=503, detail="Agent service unavailable") from exc
     timestamp = str(int(time.time()))
-    role = principal.role
+    role = role or principal.role
     fields = (timestamp, request.method.upper(), request.url.path, request.url.query,
               hashlib.sha256(body).hexdigest(), principal.id, principal.firebase_uid,
               principal.email, role)
@@ -42,14 +49,15 @@ def _signed_headers(request: Request, principal: AuthenticatedPrincipal, body: b
     }
 
 
-async def _forward(request: Request, path: str, principal: AuthenticatedPrincipal) -> Response:
-    base = os.environ.get("REMIHUB_AGENT_API_URL", "").rstrip("/")
+async def _forward(request: Request, path: str, principal: AuthenticatedPrincipal,
+                   role: str | None = None) -> Response:
+    base = _proxy_setting("API_URL").rstrip("/")
     if not base:
         raise HTTPException(status_code=503, detail="Agent service unavailable")
     body = await request.body()
     headers = {key: value for key, value in request.headers.items()
                if key.lower() not in _HOP_HEADERS | {"authorization"}}
-    headers.update(_signed_headers(request, principal, body))
+    headers.update(_signed_headers(request, principal, body, role))
     target = f"{base}/agent/{path}"
     if request.url.query:
         target += f"?{request.url.query}"
@@ -67,5 +75,8 @@ async def _forward(request: Request, path: str, principal: AuthenticatedPrincipa
 @router.api_route("/agent/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                   include_in_schema=False)
 async def proxy_agent(path: str, request: Request,
-                      principal: AuthenticatedPrincipal = Depends(require_admin_principal)):
-    return await _forward(request, path, principal)
+                      principal: AuthenticatedPrincipal = Depends(require_current_principal)):
+    if (principal.role != "admin" and qa_isolated() and "agent_read" in principal.modules
+            and qa_agent_read_route(request.method, request.url.path)):
+        return await _forward(request, path, principal, "qa_agent_read")
+    return await _forward(request, path, require_admin_principal(principal))

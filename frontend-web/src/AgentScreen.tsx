@@ -1,4 +1,6 @@
 import { reviewRunStatus } from "./api/agentReview";
+import { agentStatusName } from "./agentStatusName";
+import AgentReviewerScreen from "./AgentReviewerScreen";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { CardUsage, CodexUsageDashboard } from "./CodexUsage";
@@ -208,9 +210,10 @@ function statusClasses(status: string): string {
   return "border-slate-200 bg-slate-100 text-slate-700";
 }
 
-function StatusChip({ status }: { status: string }) {
+function StatusChip({ status, phase }: { status: string; phase?: string | null }) {
   return (
     <span
+      aria-label={agentStatusName(phase, status)}
       className={`inline-flex max-w-full items-center rounded-full border px-2.5 py-1 text-xs font-bold ${statusClasses(status)}`}
     >
       {humanize(status)}
@@ -326,7 +329,7 @@ function CardSummaryRow({
     >
       {statusFirst && (
         <div className="mb-2 whitespace-nowrap">
-          <StatusChip status={card.status} />
+          <StatusChip status={card.status} phase={card.latest_run?.phase} />
         </div>
       )}
       <div className="flex items-start justify-between gap-3">
@@ -338,7 +341,7 @@ function CardSummaryRow({
             {card.description}
           </p>
         </div>
-        {!statusFirst && <StatusChip status={card.status} />}
+        {!statusFirst && <StatusChip status={card.status} phase={card.latest_run?.phase} />}
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2">
@@ -855,7 +858,7 @@ function DetailHeader({ card }: { card: AgentCardDetail }) {
             {card.title}
           </h1>
           <div className="mt-3 flex flex-wrap gap-2">
-            <StatusChip status={card.status} />
+            <StatusChip status={card.status} phase={card.latest_run?.phase} />
             <InfoPill>{scopeLabel(card.repository_scope)}</InfoPill>
             <InfoPill>Revision {card.revision}</InfoPill>
             {card.feature_branch && (
@@ -1236,7 +1239,7 @@ function CardDetail({
   );
 }
 
-export default function AgentScreen() {
+function AdminAgentScreen() {
   const [activeTab, setActiveTab] = useState<"cards" | "backlog" | "usage" | "statistics" | "releases">("cards");
   const tablistRef = useRef<HTMLDivElement>(null);
   const [scrollToPromotedCard, setScrollToPromotedCard] = useState(false);
@@ -1606,4 +1609,8 @@ export default function AgentScreen() {
       </div>
     </main>
   );
+}
+
+export default function AgentScreen({ readOnly = false }: { readOnly?: boolean }) {
+  return readOnly ? <AgentReviewerScreen /> : <AdminAgentScreen />;
 }

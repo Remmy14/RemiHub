@@ -5,7 +5,7 @@ import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.core.auth import AuthenticatedPrincipal, require_admin_principal
+from backend.core.auth import AuthenticatedPrincipal, require_current_principal
 from backend.routers import agent_proxy
 
 
@@ -13,7 +13,7 @@ def _app(principal=None):
     app = FastAPI()
     app.include_router(agent_proxy.router)
     if principal is not None:
-        app.dependency_overrides[require_admin_principal] = lambda: principal
+        app.dependency_overrides[require_current_principal] = lambda: principal
     return app
 
 
