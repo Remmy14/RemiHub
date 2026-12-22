@@ -5,6 +5,7 @@ import { canOpenAgent, qaAgentReviewer } from "../src/agentAccess.ts";
 import { agentStatusName } from "../src/agentStatusName.ts";
 
 const reviewer = { role: "member", modules: ["agent_read"] };
+const administrator = { role: "admin", modules: [] };
 
 test("existing grant opens Agent only in QA modes", () => {
   for (const mode of ["qa", "qa-emulator"]) {
@@ -17,7 +18,21 @@ test("existing grant opens Agent only in QA modes", () => {
   }
   assert.equal(canOpenAgent({ role: "member", modules: [] }, "qa"), false);
   assert.equal(canOpenAgent(null, "qa"), false);
-  assert.equal(canOpenAgent({ role: "admin", modules: [] }, "production"), true);
+});
+
+test("QA administrators use the read-only Agent view and production administrators retain full access", () => {
+  for (const mode of ["qa", "qa-emulator"]) {
+    assert.equal(canOpenAgent(administrator, mode), true);
+    assert.equal(qaAgentReviewer(administrator, mode), true);
+  }
+  for (const mode of ["production", "development"]) {
+    assert.equal(canOpenAgent(administrator, mode), true);
+    assert.equal(qaAgentReviewer(administrator, mode), false);
+  }
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const screen = readFileSync(new URL("../src/AgentScreen.tsx", import.meta.url), "utf8");
+  assert.match(app, /<AgentScreen readOnly=\{qaAgentReviewer\(user, import\.meta\.env\.MODE\)\}/);
+  assert.match(screen, /readOnly \? <AgentReviewerScreen \/> : <AdminAgentScreen \/>/);
 });
 
 test("status names include stage and state with a missing-phase fallback", () => {
@@ -32,7 +47,7 @@ test("both Agent badge views use the accessible name and reviewer view only impo
   assert.match(agentScreen, /aria-label=\{agentStatusName\(phase, status\)\}/);
   assert.match(reviewerScreen, /aria-label=\{agentStatusName\(phase, status\)\}/);
   assert.match(reviewerScreen, /getAgentCard, getManualRelease, listAgentCards, listManualReleases/);
-  for (const forbidden of ["getAgentAttachment", "getAgentStatistics", "getAgentUsage", "performAgentAction", "createAgentCard", "addAgentFollowUp"]) {
+  for (const forbidden of ["getAgentAttachment", "getAgentStatistics", "getAgentUsage", "performAgentAction", "createAgentCard", "addAgentFollowUp", "submitManualRelease", "authorizeManualReleaseProduction", "retryManualRelease", "cancelManualRelease", "approve", "retry", "cancel", "submit"]) {
     assert.equal(reviewerScreen.includes(forbidden), false, forbidden);
   }
 });

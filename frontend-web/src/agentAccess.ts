@@ -2,7 +2,7 @@ export type AgentAccessUser = { role: string; modules: readonly string[] } | nul
 
 export function qaAgentReviewer(user: AgentAccessUser, mode: string): boolean {
   return (mode === "qa" || mode === "qa-emulator") &&
-    user?.role !== "admin" && user?.modules.includes("agent_read") === true;
+    (user?.role === "admin" || user?.modules.includes("agent_read") === true);
 }
 
 export function canOpenAgent(user: AgentAccessUser, mode: string): boolean {

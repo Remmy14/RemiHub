@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import hmac
+import json
 import os
 import tempfile
 import unittest
@@ -22,7 +23,9 @@ READ_PATHS = ("/agent/cards", f"/agent/cards/{UUID}",
 DENIED_PATHS = ("/agent/attachments", f"/agent/attachments/{UUID}",
                 "/agent/backlog", "/agent/statistics", "/agent/usage/quota",
                 f"/agent/cards/{UUID}/messages", f"/agent/cards/{UUID}/retry",
-                "/agent/cards/not-a-uuid", "/agent/cards/", "/agent/cards/../releases")
+                "/agent/cards/not-a-uuid", "/agent/cards/", "/agent/cards/../releases",
+                f"/agent/cards/{UUID}extra", f"/agent/releases/{UUID}/retry",
+                "/agent/releases/not-a-uuid")
 
 
 def principal(role="member", granted=True):
@@ -88,7 +91,61 @@ class QAAgentReadTests(unittest.TestCase):
                 self.assertEqual(denied.exception.status_code, 403)
             asyncio.run(agent_proxy.proxy_agent("cards", request("GET", "/agent/cards"),
                                                principal(role="admin", granted=False)))
-        self.assertEqual(forwarded[-1], ("GET", "cards", "admin", None))
+            asyncio.run(agent_proxy.proxy_agent("cards", request("POST", "/agent/cards"),
+                                               principal(role="admin", granted=False)))
+        self.assertEqual(forwarded[-2:], [("GET", "cards", "admin", None),
+                                          ("POST", "cards", "admin", None)])
+
+    def test_qa_admin_populated_reads_are_signed_as_reviewer_and_other_requests_stop_at_portal(self):
+        captured = []
+        key = b"qa-admin-test-key"
+
+        class StubClient:
+            def __init__(self, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                pass
+
+            async def request(self, method, url, *, content, headers):
+                captured.append((method, url, content, headers))
+                return httpx.Response(200, json={"success": True, "data": [{"id": UUID}]})
+
+        with tempfile.TemporaryDirectory() as directory:
+            key_path = Path(directory) / "qa.key"
+            key_path.write_bytes(key)
+            with patch.object(agent_proxy.httpx, "AsyncClient", StubClient), patch.dict(os.environ, {
+                "REMIHUB_QA_ISOLATED": "true",
+                "REMIHUB_QA_AGENT_API_URL": "http://127.0.0.1:8003",
+                "REMIHUB_QA_AGENT_PROXY_KEY_FILE": str(key_path),
+            }):
+                admin = principal(role="admin", granted=False)
+                for path in READ_PATHS:
+                    response = asyncio.run(agent_proxy.proxy_agent(
+                        path.removeprefix("/agent/"), request("GET", path), admin))
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(json.loads(response.body)["data"], [{"id": UUID}])
+                for path in (*READ_PATHS, *DENIED_PATHS):
+                    methods = ("HEAD", "POST", "PUT", "PATCH", "DELETE") if path in READ_PATHS else ("GET",)
+                    for method in methods:
+                        with self.subTest(path=path, method=method), self.assertRaises(HTTPException) as denied:
+                            asyncio.run(agent_proxy.proxy_agent(
+                                path.removeprefix("/agent/"), request(method, path), admin))
+                        self.assertEqual(denied.exception.status_code, 403)
+
+        self.assertEqual(len(captured), len(READ_PATHS))
+        for path, (method, url, body, headers) in zip(READ_PATHS, captured):
+            self.assertEqual((method, url), ("GET", f"http://127.0.0.1:8003{path}"))
+            self.assertEqual(headers["X-RemiHub-Agent-Role"], "qa_agent_read")
+            fields = (headers["X-RemiHub-Agent-Timestamp"], method, path, "",
+                      hashlib.sha256(body).hexdigest(), "reviewer", "firebase-reviewer",
+                      "reviewer@example.invalid", "qa_agent_read")
+            self.assertTrue(hmac.compare_digest(
+                headers["X-RemiHub-Agent-Signature"],
+                hmac.new(key, "\n".join(fields).encode(), hashlib.sha256).hexdigest()))
 
     def test_signed_qa_role(self):
         key = b"unit-test-only-qa-agent-key"

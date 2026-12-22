@@ -76,7 +76,9 @@ async def _forward(request: Request, path: str, principal: AuthenticatedPrincipa
                   include_in_schema=False)
 async def proxy_agent(path: str, request: Request,
                       principal: AuthenticatedPrincipal = Depends(require_current_principal)):
-    if (principal.role != "admin" and qa_isolated() and "agent_read" in principal.modules
-            and qa_agent_read_route(request.method, request.url.path)):
+    if qa_isolated():
+        if (not qa_agent_read_route(request.method, request.url.path)
+                or (principal.role != "admin" and "agent_read" not in principal.modules)):
+            raise HTTPException(status_code=403, detail="Agent operation unavailable in isolated QA")
         return await _forward(request, path, principal, "qa_agent_read")
     return await _forward(request, path, require_admin_principal(principal))

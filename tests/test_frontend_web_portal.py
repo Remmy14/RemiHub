@@ -843,7 +843,8 @@ class FrontendWebPortalTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         self.assertIn("Depends(require_current_principal)", proxy_source)
-        self.assertIn('principal.role != "admin"', proxy_source)
+        self.assertIn('principal.role != "admin" and "agent_read" not in principal.modules', proxy_source)
+        self.assertIn("not qa_agent_read_route(request.method, request.url.path)", proxy_source)
         self.assertIn("require_admin_principal(principal)", proxy_source)
         self.assertIn('"qa_agent_read"', proxy_source)
         self.assertIn("headers.update(_signed_headers(request, principal, body, role))", proxy_source)
