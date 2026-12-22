@@ -17,6 +17,30 @@ import {
   replaceManualRelease,
   selectedManualRelease,
 } from "./manualReleaseState";
+import {
+  chronologicalReleaseEvents,
+  formatReleaseTime,
+  releaseEventLabel,
+  releaseEventSummary,
+  releaseStages,
+  releaseTone,
+} from "./manualReleasePresentation";
+
+const toneClasses = {
+  success: "border-emerald-200 bg-emerald-50 text-emerald-800",
+  danger: "border-rose-200 bg-rose-50 text-rose-800",
+  warning: "border-amber-200 bg-amber-50 text-amber-900",
+  active: "border-blue-200 bg-blue-50 text-blue-800",
+  neutral: "border-slate-200 bg-slate-100 text-slate-700",
+};
+
+const stageClasses = {
+  succeeded: "border-emerald-500 bg-emerald-500 text-white",
+  failed: "border-rose-500 bg-rose-500 text-white",
+  blocked: "border-amber-500 bg-amber-500 text-white",
+  active: "border-blue-500 bg-blue-500 text-white",
+  pending: "border-slate-300 bg-white text-slate-400",
+};
 
 type RefreshOptions = {
   force?: boolean;
@@ -27,7 +51,7 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-export default function ManualReleases() {
+export default function ManualReleases({ readOnly = false }: { readOnly?: boolean }) {
   const [items, setItems] = useState<ManualRelease[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<ManualRelease | null>(null);
@@ -148,7 +172,7 @@ export default function ManualReleases() {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busyRef.current) return;
+    if (readOnly || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     invalidateReads();
@@ -193,7 +217,7 @@ export default function ManualReleases() {
 
   const retry = async () => {
     const target = current;
-    if (!target || !detailFresh || busyRef.current) return;
+    if (readOnly || !target || !detailFresh || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     invalidateReads();
@@ -269,7 +293,7 @@ Digest: ${target.candidate_digest}`,
 
   const authorize = async () => {
     const target = current;
-    if (!target || !detailFresh || busyRef.current || authorizedIds.current.has(target.id)) return;
+    if (readOnly || !target || !detailFresh || busyRef.current || authorizedIds.current.has(target.id)) return;
     const confirmation = `Authorize production for ${target.description}?\nRelease: ${target.id}\nCommit: ${target.candidate_commit}\nDigest: ${target.candidate_digest}`;
     if (!window.confirm(confirmation)) return;
 
@@ -304,12 +328,13 @@ Digest: ${target.candidate_digest}`,
         : current?.state === "production_failed" ? current.production_evidence : null;
   const retryFailure = retryEvidence && typeof retryEvidence.failure === "object"
     ? retryEvidence.failure as Record<string, unknown> : null;
-  const canRetry = detailFresh && !!current && current.allowed_actions?.includes("retry") &&
+  const canRetry = !readOnly && detailFresh && !!current && current.allowed_actions?.includes("retry") &&
     retryFailure?.failure_class !== "candidate_failure";
-  const canAuthorize = detailFresh && !!current &&
+  const canAuthorize = !readOnly && detailFresh && !!current &&
     current.allowed_actions?.includes("authorize-production") &&
     !authorizedIds.current.has(current.id);
-  const canCancel = detailFresh && !!current && current.allowed_actions?.includes("cancel");
+    !authorizedIds.current.has(current.id);
+  const canCancel = !readOnly && detailFresh && !!current && current.allowed_actions?.includes("cancel");
   const qaPortalUrl = "https://qa.remillard.xyz";
   const candidateAtQa = detailFresh && !!current &&
     ["web_portal", "backend_and_web"].includes(current.components) &&
@@ -325,7 +350,9 @@ Digest: ${target.candidate_digest}`,
       {notice && <div role="status" className="rounded border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</div>}
       {error && <div role="alert" className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
 
-      <form onSubmit={submit} className="grid gap-3 rounded border bg-white p-4 md:grid-cols-2">
+      {!readOnly && <details className="rounded-xl border border-slate-200 bg-white shadow-sm">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-bold text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">Submit a release candidate</summary>
+      <form onSubmit={submit} className="grid gap-3 border-t border-slate-200 p-4 md:grid-cols-2">
         <label className="text-sm font-semibold">Scope
           <select disabled={busy} value={components} onChange={(event) => setComponents(event.target.value as typeof components)} className="mt-1 block w-full rounded border p-2">
             <option value="backend">Backend</option><option value="web_portal">Web portal</option><option value="backend_and_web">Backend + web portal</option>
@@ -352,74 +379,106 @@ Digest: ${target.candidate_digest}`,
           </button>
         </div>
       </form>
+      </details>}
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(16rem,20rem)_minmax(0,1fr)]">
-        <section className="rounded border bg-white p-3">
-          <div className="mb-2 flex justify-between">
-            <h3 className="font-bold">Release history</h3>
-            <button disabled={busy} type="button" onClick={() => void refresh({ force: true })} className="text-sm text-blue-700 disabled:opacity-50">Refresh</button>
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(16rem,19rem)_minmax(0,1fr)] lg:items-start">
+        <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 shadow-sm" aria-label="Release history">
+          <div className="mb-3 flex items-center justify-between gap-2 px-1">
+            <h3 className="font-bold text-slate-900">Release history</h3>
+            <button disabled={busy} type="button" onClick={() => void refresh({ force: true })} className="rounded px-2 py-1 text-sm font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50">Refresh</button>
           </div>
           {items.length === 0
-            ? <p className="text-sm text-slate-500">No manual releases submitted.</p>
-            : items.map((item) => (
-              <button key={item.id} disabled={busy} type="button" onClick={() => void selectRelease(item.id)} className={`mb-2 block w-full rounded border p-3 text-left ${item.id === selected ? "border-blue-500 bg-blue-50" : "border-slate-200"} disabled:opacity-50`}>
-                <span className="block font-semibold">{item.description}</span>
-                <span className="block font-mono text-xs">{item.candidate_commit.slice(0, 12)}</span>
-                <span className="text-xs">{manualReleaseStateLabel(item.state)}</span>
+            ? <p className="px-1 pb-2 text-sm text-slate-500">No manual releases submitted.</p>
+            : <div className="space-y-2">{items.map((item) => (
+              <button key={item.id} disabled={busy} type="button" onClick={() => void selectRelease(item.id)} aria-current={item.id === selected ? "true" : undefined}
+                className={`block w-full min-w-0 rounded-lg border p-3 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50 ${item.id === selected ? "border-blue-500 bg-blue-50 ring-1 ring-blue-200" : "border-slate-200 hover:border-slate-400 hover:bg-slate-50"}`}>
+                <span className="block truncate text-sm font-semibold text-slate-900" title={item.description}>{item.description}</span>
+                <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+                  <span>{item.components.replace(/_/g, " ")}</span><span aria-hidden="true">·</span>
+                  <span className="font-mono">{item.candidate_commit.slice(0, 12)}</span>
+                </span>
+                <span className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${toneClasses[releaseTone(item.state)]}`}>{manualReleaseStateLabel(item.state)}</span>
+                  <span className="text-xs text-slate-500">{formatReleaseTime(item.created_at) ?? "Time unavailable"}</span>
+                </span>
               </button>
-            ))}
+            ))}</div>}
         </section>
 
         {current
-          ? <section className="space-y-3 rounded border bg-white p-4">
-            <div className="flex flex-wrap justify-between gap-3">
-              <div>
-                <h3 className="font-bold">{current.description}</h3>
-                <p className="text-sm">{current.components.replace(/_/g, " ")} / {manualReleaseStateLabel(current.state)}</p>
+          ? <section className="min-w-0 space-y-5 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6" aria-label="Selected release details">
+            <header className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{current.components.replace(/_/g, " ")} release</p>
+                <h3 className="mt-1 break-words text-lg font-bold text-slate-950">{current.description}</h3>
+                <p className="mt-2 text-sm text-slate-600">Candidate <span className="font-mono">{current.candidate_commit.slice(0, 12)}</span> · Submitted {formatReleaseTime(current.created_at) ?? "at an unknown time"}</p>
+                <span className={`mt-3 inline-block rounded-full border px-2.5 py-1 text-xs font-bold ${toneClasses[releaseTone(current.state)]}`}>{manualReleaseStateLabel(current.state)}</span>
               </div>
-              {candidateAtQa && <a href={qaPortalUrl} target="_blank" rel="noopener noreferrer" className="rounded bg-blue-700 px-3 py-2 text-sm font-bold text-white">Open QA Portal</a>}
-              {canRetry && <button disabled={busy} type="button" onClick={() => void retry()} className="rounded bg-amber-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Retry stage</button>}
-              {canCancel && <button disabled={busy} type="button" onClick={() => void cancel()} className="rounded bg-rose-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Withdraw release</button>}
-              {canAuthorize && <button disabled={busy} type="button" onClick={() => void authorize()} className="rounded bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Authorize production</button>}
-            </div>
-            <dl className="grid gap-2 break-all font-mono text-xs sm:grid-cols-2">
-              <div><dt>Release ID</dt><dd>{current.id}</dd></div>
-              <div><dt>Candidate deployed to QA for this release</dt><dd>{current.qa_evidence?.status === "succeeded" ? current.candidate_commit : "No qualified candidate"}</dd></div>
-              {candidateAtQa && <div><dt>Human acceptance</dt><dd>Optional desktop or phone review is available before production authorization.</dd></div>}
-              <div><dt>Baseline</dt><dd>{current.expected_baseline}</dd></div>
-              <div><dt>Tree</dt><dd>{current.candidate_tree}</dd></div>
-              <div><dt>Digest</dt><dd>{current.candidate_digest}</dd></div>
-              <div><dt>Source ref</dt><dd>{current.candidate_ref}</dd></div>
-            </dl>
-            <div className="grid gap-2 md:grid-cols-2">
-              {(["validation_evidence", "review_evidence", "qa_evidence", "production_evidence", "github_sync_evidence", "rollback_evidence"] as const).map((key) => (
-                <section key={key} className="rounded bg-slate-50 p-3">
-                  <h4 className="font-bold capitalize">{key.replace("_evidence", "").replace(/_/g, " ")}</h4>
-                  <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words text-xs">{current[key] ? JSON.stringify(current[key], null, 2) : "Not available"}</pre>
-                </section>
-              ))}
-            </div>
-            <section>
-              <h4 className="font-bold">Production authorization</h4>
-              {(current.authorizations ?? []).length === 0
-                ? <p className="text-xs text-slate-500">Not authorized.</p>
-                : <ul className="mt-2 space-y-1 text-xs">{(current.authorizations ?? []).map((item, index) => (
-                  <li key={String(item.id ?? index)} className="rounded bg-slate-50 p-2">
-                    {String(item.decision)} by {String(item.decided_by)} at {String(item.created_at)}{item.notes ? ` — ${String(item.notes)}` : ""}
+              <div className="flex flex-wrap gap-2">
+                {candidateAtQa && <a href={qaPortalUrl} target="_blank" rel="noopener noreferrer" className="rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">Open QA Portal</a>}
+                {canRetry && <button disabled={busy} type="button" onClick={() => void retry()} className="rounded-lg bg-amber-700 px-3 py-2 text-sm font-bold text-white hover:bg-amber-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-600 disabled:opacity-50">Retry stage</button>}
+                {canCancel && <button disabled={busy} type="button" onClick={() => void cancel()} className="rounded-lg bg-rose-700 px-3 py-2 text-sm font-bold text-white hover:bg-rose-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-600 disabled:opacity-50">Withdraw release</button>}
+                {canAuthorize && <button disabled={busy} type="button" onClick={() => void authorize()} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-50">Authorize production</button>}
+              </div>
+            </header>
+            {candidateAtQa && <p className="rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm text-blue-900">This candidate is deployed to QA. Desktop or phone acceptance is optional before separate production authorization.</p>}
+            <section aria-labelledby="release-lifecycle-heading">
+              <h4 id="release-lifecycle-heading" className="font-bold text-slate-900">Release lifecycle</h4>
+              <ol className="mt-4 grid gap-0 sm:grid-cols-2 xl:grid-cols-3">
+                {releaseStages(current).map((stage, index) => (
+                  <li key={stage.key} className="relative min-w-0 border-l-2 border-slate-200 pb-5 pl-5 last:border-transparent sm:mb-3 sm:mr-3 sm:rounded-lg sm:border sm:border-slate-200 sm:bg-slate-50 sm:p-3">
+                    <span aria-hidden="true" className={`absolute -left-[11px] top-0 flex h-5 w-5 items-center justify-center rounded-full border-2 text-xs font-bold sm:-left-2 sm:-top-2 ${stageClasses[stage.status]}`}>{stage.status === "succeeded" ? "✓" : index + 1}</span>
+                    <div className="flex flex-wrap items-start justify-between gap-1">
+                      <h5 className="font-semibold text-slate-900">{stage.label}</h5>
+                      <span className="text-xs font-semibold capitalize text-slate-600">{stage.status}</span>
+                    </div>
+                    <p className="mt-1 break-words text-sm text-slate-600">{stage.summary}</p>
+                    {stage.duration && <p className="mt-1 text-xs text-slate-500">Duration: {stage.duration}</p>}
+                    {stage.failure && <p className="mt-2 break-words text-sm font-medium text-rose-800">Reason: {stage.failure}</p>}
+                    {stage.findings.length > 0 && <div className="mt-2 text-sm text-slate-700"><p className="font-semibold">Findings</p><ul className="list-disc space-y-1 pl-5">{stage.findings.map((finding, findingIndex) => <li key={findingIndex} className="break-words">{finding}</li>)}</ul></div>}
                   </li>
-                ))}</ul>}
+                ))}
+              </ol>
             </section>
-            <section>
-              <h4 className="font-bold">Release events</h4>
-              <ol className="mt-2 space-y-2">{(current.events ?? []).map((event, index) => (
-                <li key={String(event.id ?? index)} className="rounded bg-slate-50 p-2 text-xs">
-                  <strong>{String(event.event_type ?? "event").replace(/\./g, " ")}</strong>
-                  <pre className="whitespace-pre-wrap">{JSON.stringify(event.payload ?? {}, null, 2)}</pre>
-                </li>
-              ))}</ol>
+            <section aria-labelledby="release-activity-heading">
+              <h4 id="release-activity-heading" className="font-bold text-slate-900">Activity</h4>
+              {(current.events ?? []).length === 0
+                ? <p className="mt-2 text-sm text-slate-500">No release events recorded.</p>
+                : <ol className="mt-3 space-y-0">{chronologicalReleaseEvents(current.events ?? []).map((event, index) => (
+                  <li key={String(event.id ?? index)} className="relative border-l-2 border-slate-200 pb-4 pl-5 last:border-transparent">
+                    <span aria-hidden="true" className="absolute -left-[5px] top-1 h-2 w-2 rounded-full bg-blue-600" />
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                      <strong className="text-sm text-slate-900">{releaseEventLabel(event)}</strong>
+                      <time className="text-xs text-slate-500" dateTime={typeof (event.created_at ?? event.occurred_at) === "string" ? String(event.created_at ?? event.occurred_at) : undefined}>{formatReleaseTime(event.created_at ?? event.occurred_at) ?? "Time unavailable"}</time>
+                    </div>
+                    <p className="mt-1 break-words text-sm text-slate-600">{releaseEventSummary(event)}</p>
+                  </li>
+                ))}</ol>}
             </section>
+            <details className="rounded-lg border border-slate-200 bg-slate-50">
+              <summary className="cursor-pointer p-3 text-sm font-bold text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">Technical details and full evidence</summary>
+              <div className="space-y-4 border-t border-slate-200 p-3">
+                <dl className="grid gap-3 text-xs sm:grid-cols-2">
+                  {([ ["Release ID", current.id], ["Candidate commit", current.candidate_commit], ["Candidate tree", current.candidate_tree], ["Candidate digest", current.candidate_digest], ["Source ref", current.candidate_ref], ["Expected baseline", current.expected_baseline], ["Candidate deployed to QA", current.qa_evidence?.status === "succeeded" ? current.candidate_commit : "No qualified candidate"] ] as const).map(([label, value]) => (
+                    <div key={label} className="min-w-0"><dt className="font-semibold text-slate-600">{label}</dt><dd className="mt-1 break-all font-mono text-slate-900">{value}</dd></div>
+                  ))}
+                </dl>
+                <section><h5 className="text-sm font-bold">Production authorizations</h5>
+                  {(current.authorizations ?? []).length === 0 ? <p className="text-xs text-slate-500">None recorded.</p>
+                    : <ul className="mt-2 space-y-2 text-xs">{(current.authorizations ?? []).map((item, index) => <li key={String(item.id ?? index)} className="break-words rounded bg-white p-2">{String(item.decision ?? "Decision")} by {String(item.decided_by ?? "unknown")} at {formatReleaseTime(item.created_at) ?? "unknown time"}{item.notes ? ` — ${String(item.notes)}` : ""}</li>)}</ul>}
+                </section>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {(["validation_evidence", "qa_evidence", "review_evidence", "production_evidence", "github_sync_evidence", "rollback_evidence"] as const).map((key) => (
+                    <details key={key} className="min-w-0 rounded border border-slate-200 bg-white p-2"><summary className="cursor-pointer text-xs font-semibold capitalize">{key.replace("_evidence", "").replace(/_/g, " ")} evidence</summary>
+                      <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(current[key], null, 2) ?? "Not available"}</pre></details>
+                  ))}
+                </div>
+                <details className="rounded border border-slate-200 bg-white p-2"><summary className="cursor-pointer text-xs font-semibold">Full release record, including events</summary>
+                  <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(current, null, 2)}</pre></details>
+              </div>
+            </details>
           </section>
-          : <p role="status" className="rounded border bg-white p-5 text-sm text-slate-500">
+          : <p role="status" className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-500 shadow-sm">
             {selected ? "Loading details for the selected release. Actions stay unavailable until its matching details load." : "Submitted releases show their stage and evidence here."}
           </p>}
       </div>
