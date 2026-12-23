@@ -81,12 +81,14 @@ class PortalModuleIconsHttpTests(unittest.IsolatedAsyncioTestCase):
         cls.icon_urls = re.findall(r'icon: "(/module-icons/[^"/]+\.svg)"', app_source)
         if "src={module.icon}" not in app_source:
             raise AssertionError("landing-page cards no longer render module.icon")
-        if len(cls.icon_urls) != 13 or len(set(cls.icon_urls)) != 13:
-            raise AssertionError("expected thirteen distinct rendered module icon URLs")
+        if len(cls.icon_urls) != 14 or len(set(cls.icon_urls)) != 14:
+            raise AssertionError("expected fourteen distinct rendered module icon URLs")
         if "/module-icons/christmas.svg" not in cls.icon_urls:
             raise AssertionError("Christmas Planner icon is missing from the rendered modules")
         if "/module-icons/drink-tracker.svg" not in cls.icon_urls:
             raise AssertionError("Drink Tracker icon is missing from the rendered modules")
+        if "/module-icons/humidor.svg" not in cls.icon_urls:
+            raise AssertionError("Humidor icon is missing from the rendered modules")
         for url in cls.icon_urls:
             shutil.copyfile(FRONTEND / "public" / url.lstrip("/"), cls.dist / url.lstrip("/"))
 

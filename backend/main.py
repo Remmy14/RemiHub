@@ -76,6 +76,7 @@ from backend.routers import (
         adventures,
         christmas,
         drink_tracker,
+        humidor,
     )
 from backend.tasks import (
         swimming_pool_monitor,
@@ -213,6 +214,7 @@ module_protected_routers = [
     (blue_jackets.router, "blue_jackets"),
     (adventures.router, "adventures"),
     (drink_tracker.router, "drink_tracker"),
+    (humidor.router, "humidor"),
     (christmas.router, "christmas"),
 ]
 

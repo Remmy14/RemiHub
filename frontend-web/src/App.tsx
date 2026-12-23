@@ -14,6 +14,7 @@ import FitnessChallengesScreen from "./FitnessChallengesScreen";
 import FinanceScreen from "./FinanceScreen";
 import ChristmasScreen from "./ChristmasScreen";
 import DrinkTrackerScreen from "./DrinkTrackerScreen";
+import HumidorScreen from "./HumidorScreen";
 import HealthScreen from "./HealthScreen";
 import RaceScreen from "./RaceScreen";
 import RhStorageStatusScreen from "./RhStorageStatusScreen";
@@ -68,6 +69,15 @@ const modules: ModuleEntry[] = [
     icon: "/module-icons/drink-tracker.svg",
     status: "Authenticated",
     moduleKey: "drink_tracker",
+  },
+  {
+    id: "humidor",
+    name: "Humidor",
+    description: "Catalog, store, and remember your cigars.",
+    href: "/portal/humidor",
+    icon: "/module-icons/humidor.svg",
+    status: "Authenticated",
+    moduleKey: "humidor",
   },
   {
     id: "christmas",
@@ -554,6 +564,8 @@ function PrivateApp() {
     ? modules.find((module) => module.moduleKey === "adventures")
     : path.startsWith("/portal/drink-tracker")
     ? modules.find((module) => module.moduleKey === "drink_tracker")
+    : path.startsWith("/portal/humidor")
+    ? modules.find((module) => module.moduleKey === "humidor")
     : path.startsWith("/portal/christmas")
     ? modules.find((module) => module.moduleKey === "christmas")
     : path.startsWith("/portal/downloads")
@@ -594,6 +606,10 @@ function PrivateApp() {
 
   if (path === "/portal/drink-tracker" || path.startsWith("/portal/drink-tracker/")) {
     return <PortalLayout><DrinkTrackerScreen /></PortalLayout>;
+  }
+
+  if (path === "/portal/humidor" || path.startsWith("/portal/humidor/")) {
+    return <PortalLayout><HumidorScreen /></PortalLayout>;
   }
 
   if (path === "/portal/christmas" || path.startsWith("/portal/christmas/")) {

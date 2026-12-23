@@ -20,3 +20,10 @@ test('grant options retain an existing unfamiliar grant for explicit removal', (
   assert.deepEqual(replacementGrants([]), []);
   assert.deepEqual(replacementGrants(['plex', 'fitness', 'plex']), ['fitness', 'plex']);
 });
+
+test('Humidor grant can be selected and revoked without changing other grants', () => {
+  assert.equal(grantOptions(['fitness']).filter(option => option.key === 'humidor').length, 1);
+  const selected = replacementGrants(['fitness', 'plex', 'humidor']);
+  assert.deepEqual(selected, ['fitness', 'humidor', 'plex']);
+  assert.deepEqual(replacementGrants(selected.filter(key => key !== 'humidor')), ['fitness', 'plex']);
+});

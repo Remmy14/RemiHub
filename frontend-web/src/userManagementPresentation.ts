@@ -19,6 +19,7 @@ export const privateModules = [
   { key: "blue_jackets", label: "Blue Jackets" },
   { key: "adventures", label: "Adventures" },
   { key: "christmas", label: "Christmas Planner" },
+  { key: "humidor", label: "Humidor" },
 ] as const;
 
 export function grantOptions(current: string[]): { key: string; label: string }[] {

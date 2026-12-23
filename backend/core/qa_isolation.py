@@ -112,9 +112,9 @@ _LOCAL_ROUTES = {
 }
 
 
-# These routers use the synthetic database and dedicated QA media directories.
-# Other routers remain denied until their side effects have been reviewed.
-_LOCAL_MODULES = ("adventures", "drink-tracker", "christmas", "fitness-challenges")
+# These routers use the synthetic database. Humidor photos stay in that database;
+# the other media routers use dedicated QA directories. Other routers remain denied.
+_LOCAL_MODULES = ("adventures", "drink-tracker", "christmas", "fitness-challenges", "humidor")
 _FINANCE_ROUTES = {
     "GET": (r"/finance/(?:summary|history|accounts|preflight|monitoring|manual-accounts)",
             r"/finance/manual-accounts/[A-Za-z0-9_-]+"),
