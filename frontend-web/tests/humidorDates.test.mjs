@@ -37,7 +37,7 @@ test('pending replay keeps the exact original body for older UTC and new offset 
     setItem: (key, value) => values.set(key, value),
   };
   for (const smoked_at of ['2026-12-24T00:05:00.000Z', '2026-12-23T19:05:00-05:00']) {
-    const payload = { idempotency_key: 'same-uuid', placement_id: 'same-placement', smoked_at, rating: 8.5, tasting_notes: 'cedar', flavors: ['cedar'], other_notes: null };
+    const payload = { idempotency_key: 'same-uuid', placement_id: 'same-placement', smoked_at, appearance: 8.5, construction: 8.5, draw: 8.5, burn: 8.5, flavor: 8.5, overall_experience: 8.5, tasting_notes: 'cedar', flavors: ['cedar'], other_notes: null };
     savePending('owner-a', payload, storage);
     const stored = values.get('remihub:humidor:pending-smoke:owner-a');
     assert.equal(readPending('owner-b', storage), null);

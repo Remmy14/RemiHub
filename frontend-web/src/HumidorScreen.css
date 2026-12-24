@@ -112,8 +112,84 @@
 .hum-pending{border-color:#e0cfaa;background:#f5edda}
 .hum-error{border-color:#dcaea7;background:#fff0ee;color:#82342d}
 .hum-success{color:#205b44}
+.hum-smoke-editor{max-width:940px;margin:12px auto 0;min-width:0}
+html:has(.hum-smoke-editor){scroll-padding-top:112px}
+.hum-smoke-intro{padding:8px 0 20px;border-bottom:1px solid var(--line)}
+.hum-smoke-back{display:block;border:0;background:transparent;color:#245b46;font-size:14px;font-weight:800;padding:8px 0;margin-bottom:12px;text-align:left}
+.hum-smoke-intro h1{font:500 clamp(38px,5vw,58px)/1.06 Georgia,serif;letter-spacing:-.04em;margin:6px 0 11px}
+.hum-smoke-intro>p{margin:4px 0;color:var(--ink);font-size:18px;line-height:1.5;overflow-wrap:anywhere}
+.hum-smoke-intro>p span,.hum-smoke-intro .hum-smoke-context{color:var(--muted)}
+.hum-smoke-intro .hum-smoke-context{font-size:14px}
+.hum-smoke-intro .hum-details{margin-top:14px;font-size:13px}
+.hum-smoke-form{display:grid;gap:14px;padding-bottom:28px;min-width:0}
+.hum-smoke-score{position:sticky;top:8px;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:78px;padding:12px 20px;margin:16px 0 8px;border:1px solid #356954;border-radius:15px;background:#1f513e;color:#fff;box-shadow:0 8px 24px #153d3040}
+.hum-smoke-score>div{display:flex;align-items:baseline;gap:14px;min-width:0}
+.hum-smoke-score-label{color:#d6e9da;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.09em;white-space:nowrap}
+.hum-smoke-score strong{font:500 38px/1 Georgia,serif;white-space:nowrap;letter-spacing:-.03em}
+.hum-smoke-score small{font:600 15px/1.2 system-ui,sans-serif;color:#d6e9da;letter-spacing:0}
+.hum-smoke-score p{font-size:13px;font-weight:750;color:#e8f3e8;margin:0;text-align:right}
+.hum-smoke-section-head{display:flex;justify-content:space-between;align-items:end;gap:20px;margin-top:8px}
+.hum-smoke-section-head h2{font:500 clamp(26px,3vw,34px)/1.1 Georgia,serif;letter-spacing:-.025em;margin:4px 0 0}
+.hum-smoke-section-head>p{max-width:410px;margin:0;color:var(--muted);font-size:13px;line-height:1.5}
+.hum-rating-list{display:grid;gap:9px}
+.hum-rating-row{display:grid;grid-template-columns:minmax(0,1fr) 210px 130px;align-items:center;gap:16px;min-width:0;padding:18px 20px;border:1px solid var(--line);border-radius:14px;background:#fffdfa;scroll-margin-top:106px}
+.hum-rating-copy{display:flex;align-items:start;gap:14px;min-width:0}
+.hum-rating-number{color:#9b7545;font:500 20px Georgia,serif;line-height:1.25}
+.hum-rating-copy h3{font:500 22px/1.15 Georgia,serif;margin:0 0 4px;color:var(--ink)}
+.hum-rating-copy p{color:var(--muted);font-size:13px;line-height:1.4;margin:0;overflow-wrap:anywhere}
+.hum-rating-entry{display:flex;align-items:center;gap:5px}
+.hum-rating-control{display:flex;align-items:center;border:1px solid #aebeb0;border-radius:10px;background:#fff;overflow:hidden}
+.hum-rating-control button{min-width:44px;height:46px;border:0;background:#edf2e9;color:#1d503d;font-size:23px;font-weight:600}
+.hum-rating-control button:disabled{opacity:.4;cursor:default}
+.hum-rating-control input{width:58px;min-height:46px;border:0;background:#fff;text-align:center;color:var(--ink);font-weight:800;font-size:17px;scroll-margin-top:110px;appearance:textfield}
+.hum-rating-control input::-webkit-inner-spin-button,.hum-rating-control input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.hum-rating-range{font-size:12px;color:var(--muted);white-space:nowrap}
+.hum-rating-contribution{font-size:13px;font-weight:800;color:#245b46;margin:0;text-align:right;white-space:nowrap}
+.hum-rating-contribution.is-incomplete{color:#7d7466;font-weight:650}
+.hum-smoke-notes-head{margin-top:18px}
+.hum-smoke-details-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.hum-smoke-form label{display:grid;gap:6px;font-size:13px;font-weight:800;color:var(--ink)}
+.hum-smoke-form label span{font-weight:500;color:var(--muted)}
+.hum-smoke-form label input:not([type=file]),.hum-smoke-form textarea{width:100%;border:1px solid #b7c6b9;border-radius:9px;background:#fff;color:var(--ink);padding:10px 12px;font-size:15px;scroll-margin-top:110px}
+.hum-smoke-form textarea{min-height:88px;resize:vertical}
+.hum-smoke-form input[type=file]{width:100%;font-size:14px;min-width:0;scroll-margin-top:110px}
+.hum-smoke-photos{margin:0;color:var(--muted);font-size:13px}
+.hum-smoke-save{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:20px;border-top:1px solid var(--line);background:#e9eee7;border-radius:14px;scroll-margin-top:110px}
+.hum-smoke-save strong{font:500 25px Georgia,serif}
+.hum-smoke-save p{margin:4px 0 0;color:var(--muted);font-size:13px}
+.hum-smoke-save-button{border:0;border-radius:10px;background:#245b46;color:#fff;padding:12px 24px;font-size:15px;font-weight:800;white-space:nowrap!important}
+.hum-smoke-save-button:disabled{opacity:.55;cursor:default}
+.hum-journal-head .hum-journal-score{color:#245b46;font:500 25px Georgia,serif;white-space:nowrap}
+.hum-journal-breakdown{margin:12px 0 0;border-top:1px solid var(--line);padding-top:10px}
+.hum-journal-breakdown summary{font-size:13px;font-weight:800;color:#245b46}
+.hum-journal-breakdown dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px;margin:8px 0 0}
+.hum-journal-breakdown dl>div{display:flex;justify-content:space-between;gap:8px;font-size:13px;border-bottom:1px solid #eee9de;padding:3px 0}
+.hum-journal-breakdown dt{color:var(--muted)}
+.hum-journal-breakdown dd{margin:0;font-weight:800;white-space:nowrap}
+.hum-journal-legacy{font-size:12px;color:var(--muted);margin:10px 0 0}
 @media(max-width:850px){.hum-dashboard-grid,.hum-stock-grid{grid-template-columns:1fr}}
+@media(max-width:850px){.hum-rating-row{grid-template-columns:minmax(0,1fr) 205px;gap:10px}.hum-rating-contribution{grid-column:2}.hum-smoke-section-head{align-items:start;flex-direction:column;gap:6px}}
 @media(max-width:600px){
+.hum-smoke-editor{margin-top:0}
+.hum-smoke-intro{padding-top:0;padding-bottom:14px}
+.hum-smoke-intro h1{font-size:38px}
+.hum-smoke-intro>p{font-size:16px}
+.hum-smoke-score{top:4px;min-height:70px;padding:10px 13px;margin:10px -4px 5px;gap:8px;border-radius:11px}
+.hum-smoke-score>div{display:block}
+.hum-smoke-score-label{display:block;font-size:11px;margin-bottom:3px}
+.hum-smoke-score strong{font-size:29px}
+.hum-smoke-score small{font-size:12px}
+.hum-smoke-score p{font-size:12px;line-height:1.25;max-width:142px}
+.hum-smoke-section-head h2{font-size:27px}
+.hum-rating-row{grid-template-columns:1fr auto;gap:10px;padding:13px}
+.hum-rating-copy{grid-column:1/-1;gap:10px}
+.hum-rating-copy h3{font-size:21px}
+.hum-rating-entry{grid-column:1}
+.hum-rating-contribution{grid-column:2;text-align:right;white-space:normal;max-width:112px}
+.hum-smoke-details-grid{grid-template-columns:1fr}
+.hum-smoke-save{padding:15px;flex-wrap:wrap;gap:12px}
+.hum-smoke-save-button{width:100%}
+.hum-journal-breakdown dl{grid-template-columns:1fr}
 .hum-shell{padding:13px 14px 60px}
 .hum-top{margin-bottom:8px}
 .hum-top h1{font-size:29px}

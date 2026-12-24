@@ -1,4 +1,5 @@
 import { apiRequest, authenticatedImageBlob } from './authenticatedApi';
+import type { Ratings } from '../humidorRatings';
 
 export type Page<T> = { items: T[]; total: number; limit: number; offset: number };
 export type CigarInput = { brand: string; name: string; line: string | null; vitola: string | null; length: string | null; ring: number | null; wrapper: string | null; binder: string | null; filler: string | null; origin: string | null; strength: string | null; flavors: string[]; provider: string | null; source_id: string | null; source_url: string | null; source_edited?: boolean };
@@ -9,11 +10,11 @@ export type Location = { id: string; name: string; travel: boolean; notes: strin
 export type Placement = { id: string; batch_id: string; cigar_id: string; location_id: string; location_name: string; display_label: string; brand: string; name: string; line: string | null; vitola: string | null; length: string | null; ring: number | null; wrapper: string | null; binder: string | null; filler: string | null; origin: string | null; strength: string | null; quantity: number; variant_total: number; original_count: number; acquired_on: string; placed_at: string; age_days: number; rest_days: number };
 export type Batch = { id: string; cigar_id: string; original_count: number; remaining_count: number; acquired_on: string; notes: string | null };
 export type BatchPlacement = { id: string; location_name: string; quantity: number; placed_at: string; closed_at: string | null };
-export type Smoke = { id: string; cigar_id: string; batch_id: string; placement_id: string; display_label: string; smoked_at: string; age_days_at_smoking: number; rating: number; tasting_notes: string | null; flavors: string[]; other_notes: string | null; cigar_snapshot: CigarInput; remaining_in_placement?: number };
+export type Smoke = { id: string; cigar_id: string; batch_id: string; placement_id: string; display_label: string; smoked_at: string; age_days_at_smoking: number; score: number; appearance: number | null; construction: number | null; draw: number | null; burn: number | null; flavor: number | null; overall_experience: number | null; tasting_notes: string | null; flavors: string[]; other_notes: string | null; cigar_snapshot: CigarInput; remaining_in_placement?: number };
 export type Event = { id: string; kind: string; quantity: number; occurred_at: string; display_label: string; brand: string; line: string | null; name: string; vitola: string | null; length: string | null; ring: number | null; from_placement_id: string | null; to_placement_id: string | null; from_location: string | null; to_location: string | null; notes: string | null };
 export type Photo = { id: string; smoke_id: string; byte_size: number };
 export type DashboardItem = { brand: string; line: string | null; name: string; vitola: string | null; length: string | null; ring: number | null; display_label: string };
-export type Dashboard = { total: number; resting_180_days: number; smoke_count: number; personal_rating: number | null; highest_rated: (DashboardItem & { id: string; rating: number })[]; recent: (DashboardItem & { kind: string; occurred_at: string })[]; locations: Location[] };
+export type Dashboard = { total: number; resting_180_days: number; smoke_count: number; personal_rating: number | null; highest_rated: (DashboardItem & { id: string; score: number })[]; recent: (DashboardItem & { kind: string; occurred_at: string })[]; locations: Location[] };
 
 type Envelope<T> = { success: boolean; data: T };
 const base = '/humidor';
@@ -38,7 +39,7 @@ export const humidorApi = {
   batchPlacements: (batchId: string) => request<BatchPlacement[]>(`/batches/${enc(batchId)}/placements`),
   add: (value: { cigar_id: string; location_id: string; quantity: number; acquired_on: string; placed_at: string; notes: string | null }) => write<{ batch: Batch; placement: Placement }>('/inventory/add', value),
   move: (kind: 'remove' | 'adjust' | 'transfer', value: unknown) => write<{ remaining: number }>('/inventory/' + kind, value),
-  smoke: (value: { idempotency_key: string; placement_id: string; smoked_at: string; rating: number; tasting_notes: string | null; flavors: string[]; other_notes: string | null }) => write<Smoke>('/smokes', value),
+  smoke: (value: { idempotency_key: string; placement_id: string; smoked_at: string; tasting_notes: string | null; flavors: string[]; other_notes: string | null } & Ratings) => write<Smoke>('/smokes', value),
   smokes: (cigar_id = '', offset = 0) => request<Page<Smoke>>('/smokes' + params({ ...(cigar_id ? { cigar_id } : {}), limit: '200', offset: String(offset) })),
   history: (offset = 0) => request<Page<Event>>('/history' + params({ limit: '200', offset: String(offset) })),
   dashboard: () => request<Dashboard>('/dashboard'),

@@ -2,7 +2,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class Input(BaseModel):
@@ -65,7 +65,19 @@ class SmokeInput(Input):
     idempotency_key: UUID
     placement_id: UUID
     smoked_at: datetime
-    rating: Decimal = Field(ge=0, le=10, decimal_places=1)
+    appearance: Decimal = Field(ge=0, le=10)
+    construction: Decimal = Field(ge=0, le=10)
+    draw: Decimal = Field(ge=0, le=10)
+    burn: Decimal = Field(ge=0, le=10)
+    flavor: Decimal = Field(ge=0, le=10)
+    overall_experience: Decimal = Field(ge=0, le=10)
+
+    @field_validator('appearance', 'construction', 'draw', 'burn', 'flavor', 'overall_experience')
+    @classmethod
+    def half_step(cls, value: Decimal) -> Decimal:
+        if not value.is_finite() or value * 2 != (value * 2).to_integral_value():
+            raise ValueError('Use a 0.5 increment')
+        return value
     tasting_notes: str | None = Field(None, max_length=10000)
     flavors: list[str] = Field(default_factory=list, max_length=30)
     other_notes: str | None = Field(None, max_length=10000)

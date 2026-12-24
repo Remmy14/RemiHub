@@ -1,6 +1,7 @@
 """Owner-scoped Humidor persistence and stock operations."""
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import json
 import unicodedata
@@ -13,6 +14,12 @@ from backend.services.humidor_labels import variant_label
 # FastAPI supplies UUID objects for route IDs and idempotency keys. Psycopg2
 # otherwise cannot bind them, including on the replay lookup before mutation.
 register_uuid()
+
+RATING_WEIGHTS = {'appearance': 10, 'construction': 10, 'draw': 15, 'burn': 15, 'flavor': 30, 'overall_experience': 20}
+
+
+def weighted_score(body):
+    return sum((Decimal(body[key]) * weight / 10 for key, weight in RATING_WEIGHTS.items()), Decimal(0))
 
 
 class NotFound(ValueError): pass
@@ -197,6 +204,9 @@ def present_smoke(row):
     item=dict(row)
     item.pop("request_hash",None)
     item.pop("user_id",None)
+    legacy = item.pop('rating', None)
+    exact = item.pop('score_100', None)
+    item['score'] = exact if exact is not None else legacy * 10
     item["display_label"] = variant_label(item["cigar_snapshot"])
     return item
 
@@ -223,6 +233,8 @@ def move(user,kind,body):
 
 def smoke(user,body):
     at=body["smoked_at"];validate_time(at)
+    score = weighted_score(body)
+    legacy_projection = (score / 10).quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)
     fingerprint=hashlib.sha256(json.dumps(body,sort_keys=True,default=str).encode()).hexdigest()
     with transaction() as cur:
         # Serializes retries before any stock mutation, including concurrent requests.
@@ -240,7 +252,7 @@ def smoke(user,body):
         c=cigar(cur,user,batch["cigar_id"])
         snapshot={k:c[k] for k in ("brand","line","name","vitola","length","ring","wrapper","binder","filler","origin","strength","flavors")}
         cur.execute("UPDATE public.humidor_placements SET quantity=quantity-1,closed_at=CASE WHEN quantity=1 THEN %s ELSE NULL END WHERE user_id=%s AND id=%s",(at,user,p["id"]))
-        cur.execute("INSERT INTO public.humidor_smokes(user_id,cigar_id,batch_id,placement_id,idempotency_key,request_hash,smoked_at,age_days_at_smoking,rating,tasting_notes,flavors,other_notes,cigar_snapshot,remaining_in_placement) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",(user,c["id"],batch["id"],p["id"],body["idempotency_key"],fingerprint,at,age,body["rating"],body.get("tasting_notes"),body.get("flavors",[]),body.get("other_notes"),Json(snapshot),p["quantity"]-1))
+        cur.execute("INSERT INTO public.humidor_smokes(user_id,cigar_id,batch_id,placement_id,idempotency_key,request_hash,smoked_at,age_days_at_smoking,rating,score_100,appearance,construction,draw,burn,flavor,overall_experience,tasting_notes,flavors,other_notes,cigar_snapshot,remaining_in_placement) VALUES (" + ','.join(['%s'] * 21) + ") RETURNING *",(user,c["id"],batch["id"],p["id"],body["idempotency_key"],fingerprint,at,age,legacy_projection,score,*(body[key] for key in RATING_WEIGHTS),body.get("tasting_notes"),body.get("flavors",[]),body.get("other_notes"),Json(snapshot),p["quantity"]-1))
         result=dict(cur.fetchone())
         cur.execute("INSERT INTO public.humidor_events(user_id,batch_id,kind,quantity,from_placement_id,occurred_at) VALUES (%s,%s,'smoke',1,%s,%s)",(user,batch["id"],p["id"],at))
         result["remaining_in_placement"]=p["quantity"]-1
@@ -258,9 +270,9 @@ def dashboard(user):
     with transaction() as cur:
         cur.execute("SELECT coalesce(sum(quantity),0)::integer AS total,coalesce(sum(quantity) FILTER (WHERE placed_at::date<=CURRENT_DATE-180),0)::integer AS resting_180_days FROM public.humidor_placements WHERE user_id=%s",(user,))
         stock=dict(cur.fetchone())
-        cur.execute("SELECT count(*) AS smoke_count,round(avg(rating),1) AS personal_rating FROM public.humidor_smokes WHERE user_id=%s",(user,))
+        cur.execute("SELECT count(*) AS smoke_count,round(avg(coalesce(score_100,rating*10)),2) AS personal_rating FROM public.humidor_smokes WHERE user_id=%s",(user,))
         stock.update(cur.fetchone())
-        cur.execute("SELECT c.id,c.brand,c.line,c.name,c.vitola,c.length,c.ring,c.wrapper,c.strength,c.origin,c.binder,c.filler,round(avg(s.rating),1) AS rating,count(*) AS smoked FROM public.humidor_smokes s JOIN public.humidor_cigars c ON c.user_id=s.user_id AND c.id=s.cigar_id WHERE s.user_id=%s GROUP BY c.id ORDER BY rating DESC,smoked DESC LIMIT 5",(user,))
+        cur.execute("SELECT c.id,c.brand,c.line,c.name,c.vitola,c.length,c.ring,c.wrapper,c.strength,c.origin,c.binder,c.filler,round(avg(coalesce(s.score_100,s.rating*10)),2) AS score,count(*) AS smoked FROM public.humidor_smokes s JOIN public.humidor_cigars c ON c.user_id=s.user_id AND c.id=s.cigar_id WHERE s.user_id=%s GROUP BY c.id ORDER BY score DESC,smoked DESC LIMIT 5",(user,))
         stock["highest_rated"]=[dict(r) for r in cur.fetchall()]
         cur.execute("SELECT e.kind,e.occurred_at,e.batch_id,c.brand,c.line,c.name,c.vitola,c.length,c.ring,c.wrapper,c.strength,c.origin,c.binder,c.filler FROM public.humidor_events e JOIN public.humidor_batches b ON b.user_id=e.user_id AND b.id=e.batch_id JOIN public.humidor_cigars c ON c.user_id=b.user_id AND c.id=b.cigar_id WHERE e.user_id=%s AND e.kind IN ('add','smoke') ORDER BY e.occurred_at DESC LIMIT 10",(user,))
         stock["recent"]=[dict(r) for r in cur.fetchall()]

@@ -150,9 +150,14 @@ class HumidorTests(unittest.TestCase):
     def test_smoke_contract_rating_bounds(self):
         base = {"idempotency_key": "55555555-5555-4555-8555-555555555555",
                 "placement_id": "33333333-3333-4333-8333-333333333333",
-                "smoked_at": datetime.now(timezone.utc), "rating": 8.5}
-        self.assertEqual(SmokeInput(**base).rating, 8.5)
-        with self.assertRaises(ValueError): SmokeInput(**{**base, "rating": 11})
+                "smoked_at": datetime.now(timezone.utc),
+                **{key: 0 for key in ("appearance", "construction", "draw", "burn", "flavor", "overall_experience")}}
+        self.assertEqual(SmokeInput(**base).flavor, 0)
+        for invalid in (11, -0.5, 0.1):
+            with self.assertRaises(ValueError): SmokeInput(**{**base, "flavor": invalid})
+        with self.assertRaises(ValueError): SmokeInput(**{key: value for key, value in base.items() if key != "burn"})
+        with self.assertRaises(ValueError): SmokeInput(**{**base, "rating": 8.5})
+        with self.assertRaises(ValueError): SmokeInput(**{**base, "score": 100})
 
     def test_partial_and_full_splits_conserve_batch_and_historical_age(self):
         original = 5

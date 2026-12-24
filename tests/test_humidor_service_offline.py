@@ -1,6 +1,7 @@
 """Exercise stock and retry paths without connecting to a database."""
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 import importlib.util
 from pathlib import Path
 import sys
@@ -102,8 +103,10 @@ class MemoryCursor:
                 raise AssertionError("Smoke SQL placeholder count differs from bound values")
             row = {"id": uuid4(), "user_id": args[0], "cigar_id": args[1], "batch_id": args[2],
                    "placement_id": args[3], "idempotency_key": args[4], "request_hash": args[5],
-                   "age_days_at_smoking": args[7], "cigar_snapshot": args[12].adapted,
-                   "remaining_in_placement": args[13]}
+                   "age_days_at_smoking": args[7], "rating": args[8], "score_100": args[9],
+                   "appearance": args[10], "construction": args[11], "draw": args[12],
+                   "burn": args[13], "flavor": args[14], "overall_experience": args[15],
+                   "cigar_snapshot": args[19].adapted, "remaining_in_placement": args[20]}
             self.smokes[(str(args[0]), str(args[4]))] = row
             self.result = row
         elif sql.startswith("INSERT INTO public.humidor_events"):
@@ -143,21 +146,23 @@ class ServiceOfflineTests(unittest.TestCase):
 
     def test_smoke_retries_do_not_decrement_twice_and_foreign_owner_cannot_read(self):
         body = {"idempotency_key": uuid4(), "placement_id": self.cur.first,
-                "smoked_at": self.cur.at + timedelta(hours=1), "rating": 8.5,
+                "smoked_at": self.cur.at + timedelta(hours=1), "appearance": Decimal("8.5"), "construction": Decimal("8.5"), "draw": Decimal("8.5"), "burn": Decimal("8.5"), "flavor": Decimal("8.5"), "overall_experience": Decimal("8.5"),
                 "tasting_notes": "cocoa", "flavors": ["cocoa"], "other_notes": None}
         first = service.smoke(self.cur.user, body)
         self.assertNotIn("request_hash", first)
+        self.assertEqual(first["score"], Decimal('85.0'))
+        self.assertEqual(self.cur.smokes[(self.cur.user, str(body["idempotency_key"]))]["rating"], Decimal('8.5'))
         self.assertEqual(first["age_days_at_smoking"], (body["smoked_at"].date() - self.cur.batch["acquired_on"]).days)
         self.assertEqual(service.smoke(self.cur.user, body)["id"], first["id"])
         self.assertEqual(self.cur.placements[self.cur.first]["quantity"], 4)
         self.assertEqual(len(self.cur.events), 1)
-        with self.assertRaises(service.Conflict): service.smoke(self.cur.user, {**body, "rating": 7})
+        with self.assertRaises(service.Conflict): service.smoke(self.cur.user, {**body, "flavor": Decimal("7")})
         with self.assertRaises(service.NotFound): service.smoke(str(uuid4()), {**body, "idempotency_key": uuid4()})
         self.assertEqual(self.cur.placements[self.cur.first]["quantity"], 4)
 
     def test_lost_smoke_response_replays_exact_request_once(self):
         body = {"idempotency_key": uuid4(), "placement_id": self.cur.first,
-                "smoked_at": self.cur.at + timedelta(hours=1), "rating": 7.5,
+                "smoked_at": self.cur.at + timedelta(hours=1), "appearance": Decimal("7.5"), "construction": Decimal("7.5"), "draw": Decimal("7.5"), "burn": Decimal("7.5"), "flavor": Decimal("7.5"), "overall_experience": Decimal("7.5"),
                 "tasting_notes": "cedar", "flavors": ["cedar"], "other_notes": None}
         # The transaction committed, but the client never received its response.
         service.smoke(self.cur.user, body)
@@ -166,6 +171,21 @@ class ServiceOfflineTests(unittest.TestCase):
         self.assertEqual(self.cur.placements[self.cur.first]["quantity"], 4)
         self.assertEqual(len(self.cur.smokes), 1)
         self.assertEqual(len(self.cur.events), 1)
+
+    def test_fractional_score_is_persisted_authoritatively(self):
+        body = {"idempotency_key": uuid4(), "placement_id": self.cur.first,
+                "smoked_at": self.cur.at + timedelta(hours=1),
+                "appearance": Decimal('8.5'), "construction": Decimal('8'),
+                "draw": Decimal('9'), "burn": Decimal('7.5'),
+                "flavor": Decimal('9'), "overall_experience": Decimal('8.5'),
+                "tasting_notes": None, "flavors": [], "other_notes": None}
+        saved = service.smoke(self.cur.user, body)
+        self.assertEqual(saved["score"], Decimal('85.25'))
+        stored = self.cur.smokes[(self.cur.user, str(body["idempotency_key"]))]
+        self.assertEqual(stored["score_100"], Decimal('85.25'))
+        self.assertEqual(stored["rating"], Decimal('8.5'))
+        self.assertEqual(service.smoke(self.cur.user, body)["score"], Decimal('85.25'))
+        self.assertEqual(self.cur.placements[self.cur.first]["quantity"], 4)
 
     def test_uuid_route_values_are_bindable_for_smoke_replay(self):
         self.assertTrue(adapt(uuid4()).getquoted().startswith(b"'"))

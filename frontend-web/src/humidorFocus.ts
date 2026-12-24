@@ -5,7 +5,7 @@ export function focusHumidorTarget(root: ParentNode, name: string): boolean {
     .find(element => element.dataset.humFocus === name);
   if (!target) return false;
   target.scrollIntoView({ block: 'start' });
-  const heading = target.matches('h2') ? target : target.querySelector<HTMLElement>('h2');
+  const heading = target.matches('h1,h2') ? target : target.querySelector<HTMLElement>('h1,h2');
   const origin = heading ?? target.querySelector<HTMLElement>('button') ?? target;
   if (!origin.hasAttribute('tabindex')) origin.setAttribute('tabindex', '-1');
   origin.focus({ preventScroll: true });

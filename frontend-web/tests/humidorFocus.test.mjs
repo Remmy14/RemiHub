@@ -9,8 +9,8 @@ function element(name = '', children = {}) {
     dataset: { humFocus: name },
     isConnected: true,
     calls,
-    matches: selector => selector === 'h2' && Boolean(children.isHeading),
-    querySelector: selector => selector === 'h2' ? children.heading ?? null : children.button ?? null,
+    matches: selector => selector === 'h1,h2' && Boolean(children.isHeading),
+    querySelector: selector => selector === 'h1,h2' ? children.heading ?? null : children.button ?? null,
     hasAttribute: key => attributes.has(key),
     setAttribute: (key, value) => attributes.set(key, value),
     scrollIntoView: options => calls.push(['scroll', options.block]),
@@ -32,6 +32,13 @@ test('replacing an open editor with acquisition focuses the new heading and scro
   assert.deepEqual(acquisitionHeading.calls, [['focus', true]]);
   assert.equal(acquisitionHeading.attributes.get('tabindex'), '-1');
   assert.deepEqual(editorHeading.calls, [['focus', true]]);
+});
+
+test('log editor focuses its h1 while preserving button fallback for other tasks', () => {
+  const heading = element();
+  const log = element('action-smoke', { heading });
+  assert.equal(focusHumidorTarget({ querySelectorAll: () => [log] }, 'action-smoke'), true);
+  assert.deepEqual(heading.calls, [['focus', true]]);
 });
 
 test('a tab handoff selects the visible view heading without touching form fields', () => {

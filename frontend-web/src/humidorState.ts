@@ -1,8 +1,9 @@
-export type SmokeRequest = {
+import type { Ratings } from './humidorRatings';
+
+export type SmokeRequest = Ratings & {
   idempotency_key: string;
   placement_id: string;
   smoked_at: string;
-  rating: number;
   tasting_notes: string | null;
   flavors: string[];
   other_notes: string | null;

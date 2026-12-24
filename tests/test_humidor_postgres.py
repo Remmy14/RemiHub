@@ -1,6 +1,7 @@
 """Humidor SQL regressions on a disposable, synthetic PostgreSQL cluster."""
 import asyncio
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from io import BytesIO
 import os
 from pathlib import Path
@@ -85,6 +86,8 @@ class HumidorPostgresTests(unittest.TestCase):
                     image_bytes bytea NOT NULL, thumbnail_bytes bytea NOT NULL,
                     byte_size integer NOT NULL, created_at timestamptz DEFAULT now());
             """)
+            migration = Path(__file__).parents[1] / 'backend' / 'database' / 'migrations' / '0050_humidor_weighted_ratings.up.sql'
+            cur.execute(migration.read_text())
 
     @classmethod
     def stop_cluster(cls):
@@ -124,9 +127,12 @@ class HumidorPostgresTests(unittest.TestCase):
                              "destination_id":self.travel,"quantity":1,"occurred_at":moved_at,"notes":None})
         at = moved_at + timedelta(hours=1)
         payload = {"idempotency_key":uuid4(),"placement_id":moved["destination"]["id"],
-                   "smoked_at":at,"rating":8.5,"tasting_notes":"cedar","flavors":["cedar"],"other_notes":None}
+                   "smoked_at":at,"appearance":8.5,"construction":8.5,"draw":8.5,"burn":8.5,"flavor":8.5,"overall_experience":8.5,"tasting_notes":"cedar","flavors":["cedar"],"other_notes":None}
         saved = service.smoke(self.owner,payload)
         replay = service.smoke(self.owner,payload)
+        self.assertEqual(saved["score"], Decimal('85.0'))
+        self.assertEqual(saved["appearance"], Decimal('8.5'))
+        self.assertEqual(service.dashboard(self.owner)["personal_rating"], Decimal('85.00'))
         self.assertEqual(saved["id"],replay["id"])
         self.assertEqual(saved["age_days_at_smoking"],(at.date()-acquired).days)
         self.assertEqual(service.smokes(self.owner,self.cigar)["total"],1)
@@ -153,6 +159,42 @@ class HumidorPostgresTests(unittest.TestCase):
                 router.image(saved["id"],photo["id"],"original",self.principal(self.other))
             self.assertEqual(denied.exception.status_code,404)
 
+    def test_downgrade_refuses_exact_rows_and_preserves_legacy_only_rows(self):
+        migration = Path(__file__).parents[1] / 'backend' / 'database' / 'migrations' / '0050_humidor_weighted_ratings.down.sql'
+        down = migration.read_text()
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("INSERT INTO public.humidor_smokes(user_id,cigar_id,batch_id,placement_id,idempotency_key,request_hash,smoked_at,age_days_at_smoking,rating,score_100,appearance,construction,draw,burn,flavor,overall_experience,cigar_snapshot,remaining_in_placement) VALUES (%s,%s,%s,%s,%s,'weighted',now(),0,8.5,85.25,8.5,8,9,7.5,9,8.5,'{}',0)",
+                        (self.owner,self.cigar,str(uuid4()),str(uuid4()),str(uuid4())))
+            cur.execute("SAVEPOINT before_down")
+            with self.assertRaises(psycopg2.errors.CheckViolation):
+                cur.execute(down)
+            cur.execute("ROLLBACK TO SAVEPOINT before_down")
+            cur.execute("SELECT score_100,rating FROM public.humidor_smokes WHERE request_hash='weighted'")
+            self.assertEqual(cur.fetchone(), (Decimal('85.25'), Decimal('8.5')))
+            cur.execute("DELETE FROM public.humidor_smokes WHERE request_hash='weighted'")
+            cur.execute("INSERT INTO public.humidor_smokes(user_id,cigar_id,batch_id,placement_id,idempotency_key,request_hash,smoked_at,age_days_at_smoking,rating,cigar_snapshot,remaining_in_placement) VALUES (%s,%s,%s,%s,%s,'legacy',now(),0,8.4,'{}',0)",
+                        (self.owner,self.cigar,str(uuid4()),str(uuid4()),str(uuid4())))
+            cur.execute("SAVEPOINT before_clean_down")
+            cur.execute(down)
+            cur.execute("SELECT rating FROM public.humidor_smokes WHERE request_hash='legacy'")
+            self.assertEqual(cur.fetchone()[0], Decimal('8.4'))
+            cur.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='humidor_smokes' AND column_name='score_100'")
+            self.assertEqual(cur.fetchone()[0], 0)
+            cur.execute("ROLLBACK TO SAVEPOINT before_clean_down")
+
+    def test_dashboard_and_journal_mix_legacy_and_exact_scores(self):
+        with self.connect() as conn, conn.cursor() as cur:
+            common = (self.owner,self.cigar,str(uuid4()),str(uuid4()),str(uuid4()))
+            cur.execute("INSERT INTO public.humidor_smokes(user_id,cigar_id,batch_id,placement_id,idempotency_key,request_hash,smoked_at,age_days_at_smoking,rating,cigar_snapshot,remaining_in_placement) VALUES (%s,%s,%s,%s,%s,'legacy',now(),0,8.4,'{}',0)", common)
+            cur.execute("INSERT INTO public.humidor_smokes(user_id,cigar_id,batch_id,placement_id,idempotency_key,request_hash,smoked_at,age_days_at_smoking,rating,score_100,appearance,construction,draw,burn,flavor,overall_experience,cigar_snapshot,remaining_in_placement) VALUES (%s,%s,%s,%s,%s,'weighted',now(),0,8.5,85.25,8.5,8,9,7.5,9,8.5,'{}',0)",
+                        (self.owner,self.cigar,str(uuid4()),str(uuid4()),str(uuid4())))
+        dashboard = service.dashboard(self.owner)
+        self.assertEqual(dashboard['smoke_count'], 2)
+        self.assertEqual(dashboard['personal_rating'], Decimal('84.63'))
+        self.assertEqual(dashboard['highest_rated'][0]['score'], Decimal('84.63'))
+        scores = {row['score'] for row in service.smokes(self.owner)['items']}
+        self.assertEqual(scores, {Decimal('84.0'), Decimal('85.25')})
+
     def test_pages_reach_older_placements_smokes_and_history(self):
         acquired = date.today()-timedelta(days=10)
         placed = datetime.now(timezone.utc)-timedelta(days=2)
@@ -175,6 +217,10 @@ class HumidorPostgresTests(unittest.TestCase):
         self.assertTrue(all(item["variant_total"]==206 for item in last["items"]))
         self.assertEqual(service.smokes(self.owner,limit=200,offset=200)["total"],205)
         self.assertEqual(len(service.smokes(self.owner,limit=200,offset=200)["items"]),5)
+        legacy = service.smokes(self.owner,limit=1)["items"][0]
+        self.assertEqual(legacy["score"], Decimal('80'))
+        self.assertIsNone(legacy["appearance"])
+        self.assertEqual(service.dashboard(self.owner)["personal_rating"], Decimal('80.00'))
         self.assertEqual(service.history(self.owner,limit=200,offset=200)["total"],206)
         self.assertEqual(len(service.history(self.owner,limit=200,offset=200)["items"]),6)
         self.assertEqual(service.inventory(self.other)["total"],0)
@@ -208,7 +254,7 @@ class HumidorPostgresTests(unittest.TestCase):
         self.assertIn("Robusto",selected["display_label"])
         smoked = service.smoke(self.owner,{"idempotency_key":uuid4(),
                 "placement_id":robusto["placement"]["id"],"smoked_at":placed+timedelta(hours=1),
-                "rating":8,"tasting_notes":"cedar","flavors":[],"other_notes":None})
+                "appearance":8,"construction":8,"draw":8,"burn":8,"flavor":8,"overall_experience":8,"tasting_notes":"cedar","flavors":[],"other_notes":None})
         self.assertEqual(smoked["batch_id"],robusto["batch"]["id"])
         self.assertIn("Robusto",smoked["display_label"])
         self.assertNotEqual(smoked["batch_id"],torpedo["batch"]["id"])

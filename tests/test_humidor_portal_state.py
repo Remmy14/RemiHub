@@ -24,7 +24,7 @@ import assert from 'node:assert/strict';
 import { readPending, savePending, clearPending } from './frontend-web/src/humidorState.ts';
 const values = new Map();
 const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
-const payload = { idempotency_key: 'same-uuid', placement_id: 'batch-placement', smoked_at: '2025-10-02T20:00:00Z', rating: 8.5, tasting_notes: 'cedar', flavors: ['cedar'], other_notes: null };
+const payload = { idempotency_key: 'same-uuid', placement_id: 'batch-placement', smoked_at: '2025-10-02T20:00:00Z', appearance: 8.5, construction: 8.5, draw: 8.5, burn: 8.5, flavor: 8.5, overall_experience: 8.5, tasting_notes: 'cedar', flavors: ['cedar'], other_notes: null };
 savePending('user-a', payload, storage);
 assert.deepEqual(readPending('user-a', storage).payload, payload);
 assert.equal(readPending('user-b', storage), null);
