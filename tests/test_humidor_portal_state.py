@@ -69,6 +69,18 @@ assert.notEqual(choices[0].display_label, choices[1].display_label);
 assert.equal(choices.find(c => c.id === 'robusto').display_label, saved.display_label);
 """)
 
+    def test_concise_identity_keeps_same_name_variants_distinct(self):
+        self.run_node("""
+import assert from 'node:assert/strict';
+import { concise, shape } from './frontend-web/src/humidorState.ts';
+const torpedo = {brand: 'Arroyo', line: 'Arroyo Reserve', name: 'Reserve Maduro', vitola: 'Torpedo', length: '6 in', ring: 52};
+const robusto = {...torpedo, vitola: 'Robusto', length: '5 in', ring: 50};
+assert.equal(concise(torpedo), 'Arroyo Reserve Maduro');
+assert.equal(concise(robusto), concise(torpedo));
+assert.notEqual(shape(torpedo), shape(robusto));
+assert.match(shape(torpedo), /Torpedo.*52 ring/);
+""")
+
     def test_initial_load_failure_shows_retry_before_any_success(self):
         self.run_node("""
 import assert from 'node:assert/strict';
@@ -99,13 +111,15 @@ assert.equal(groups.find(g => g.cigarId === 'different').total, 3);
         self.assertIn("setLocalMatches(result.local)", source)
         self.assertIn("catalogChoices(cigars, localMatches)", source)
         self.assertIn("Use for acquisition", source)
-        self.assertIn("setCigarId(c.id); setTab('inventory')", source)
+        self.assertIn("openAcquisition(c.id)", source)
+        self.assertIn("openAcquisition(saved.id, false)", source)
+        self.assertIn("setCigarId(id)", source)
+        self.assertIn("moveTo('acquisition', false)", source)
         self.assertIn("Humidor unavailable", source)
         self.assertIn('onClick={() => setRefresh(x => x + 1)}>Retry', source)
         self.assertIn("api.cigars(searchedQuery, offset)", source)
         self.assertIn("Load more saved variants", source)
         self.assertIn("setSavedVariant({ ...saved, total: saved.total ?? 0 })", source)
-        self.assertIn("setCigarId(saved.id)", source)
         self.assertIn("api.cigar(savedVariant.id)", source)
         self.assertIn("Load more placements", source)
         self.assertIn("Load more experiences", source)

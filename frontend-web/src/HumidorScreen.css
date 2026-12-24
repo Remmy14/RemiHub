@@ -1,0 +1,142 @@
+.hum-shell{--ink:#193b32;--muted:#53675f;--line:#d8d8c9;--brass:#987341;--cream:#f7f4ed;min-height:calc(100vh - 90px);padding:22px max(18px,calc((100vw - 1210px)/2)) 80px;background:var(--cream);color:var(--ink)}
+.hum-shell *{box-sizing:border-box}
+.hum-shell button,.hum-shell input,.hum-shell textarea,.hum-shell select{font:inherit}
+.hum-shell button,.hum-shell summary{cursor:pointer;min-height:44px}
+.hum-shell input,.hum-shell textarea,.hum-shell select{min-height:44px}
+.hum-shell button{white-space:normal;overflow-wrap:normal;word-break:normal;flex-shrink:0}
+.hum-shell :focus-visible{outline:3px solid #a26d36;outline-offset:3px}
+.hum-shell .bg-emerald-800{background:#225b45}
+.hum-shell .border-slate-300{border-color:#bac5b8}
+.hum-shell .text-slate-800{color:var(--ink)}
+.hum-top{display:flex;align-items:center;gap:13px;margin-bottom:12px}
+.hum-top h1{font:500 clamp(30px,3.6vw,45px)/1.05 Georgia,serif;letter-spacing:-.04em;margin:2px 0}
+.hum-monogram,.hum-band-mark{display:grid;place-items:center;flex:none;border:2px solid var(--brass);outline:1px solid var(--brass);outline-offset:-5px;border-radius:44%;background:#f0e8d8;color:#856236;font:500 25px Georgia,serif}
+.hum-monogram{width:45px;height:53px}
+.hum-kicker{display:block;color:#795b33;font-size:11px;font-weight:800;letter-spacing:.14em;text-transform:uppercase}
+.hum-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-bottom:1px solid var(--line);gap:2px}
+.hum-nav button{border:0;border-bottom:3px solid transparent;background:transparent;color:var(--muted);font-size:14px;font-weight:750;padding:9px 4px;min-width:0}
+.hum-nav button[aria-current=page]{border-bottom-color:var(--brass);color:var(--ink);background:#eee9de}
+.hum-view{display:grid;gap:17px;padding-top:19px;min-width:0}
+.hum-view h2{font:500 clamp(25px,2.7vw,34px)/1.16 Georgia,serif;letter-spacing:-.025em;margin:0}
+.hum-heading-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.hum-heading-row>h2{min-width:0}
+.hum-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.hum-metrics>div{padding:18px;border:1px solid #d6ded0;border-radius:16px;background:#e7eee4}
+.hum-metrics>div:nth-child(2){background:#efeada;border-color:#e0d5bc}
+.hum-metrics>div:nth-child(3){background:#f1e9e1;border-color:#e4d5c6}
+.hum-metrics h2{font-size:14px;font-weight:750;line-height:1.3;margin:0 0 8px}
+.hum-metrics button{display:flex;align-items:baseline;justify-content:space-between;gap:9px;width:100%;padding:0;background:transparent;border:0;text-align:left;color:var(--ink)}
+.hum-metrics strong{font:500 40px/1 Georgia,serif}
+.hum-metrics button span{color:#245b46;font-size:13px;font-weight:750;text-align:right}
+.hum-dashboard-grid{display:grid;grid-template-columns:1fr 1fr;gap:15px}
+.hum-panel,.hum-card,.hum-empty,.hum-form{min-width:0;border:1px solid var(--line);border-radius:17px;background:#fffdfa}
+.hum-panel{padding:19px}
+.hum-panel h2{font-size:25px;margin-bottom:10px}
+.hum-muted{color:var(--muted);font-size:13px;line-height:1.5}
+.hum-location-link,.hum-recent,.hum-ranks button{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:10px 0;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;color:var(--ink)}
+.hum-location-link small,.hum-ranks small,.hum-recent small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+.hum-location-link strong{font:500 24px Georgia,serif}
+.hum-ranks{list-style:none;padding:0;margin:0}
+.hum-ranks button>span:nth-child(2),.hum-recent>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.hum-ranks strong{color:#795b33}
+.hum-recent time{color:var(--muted);font-size:12px;white-space:nowrap}
+.hum-link{border:0;background:transparent;color:#205b44;font-weight:750;text-decoration:underline;text-underline-offset:3px;padding:4px}
+.hum-toolbar{display:flex;align-items:end;flex-wrap:wrap;gap:8px}
+.hum-toolbar label{flex:1;min-width:180px;font-size:13px;font-weight:750}
+.hum-toolbar input{margin-top:4px}
+.hum-scope{display:flex;justify-content:space-between;align-items:center;gap:9px;padding:8px 11px;border-left:3px solid var(--brass);background:#eee9dc;font-size:13px;overflow-wrap:anywhere}
+.hum-scope span{min-width:0}
+.hum-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.hum-form-grid label,.hum-form>label{display:block;min-width:0;font-size:13px;font-weight:750}
+.hum-advanced{display:grid;gap:13px}
+.hum-advanced h2{font-size:23px}
+.hum-location-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;border-top:1px solid var(--line);padding:9px 0}
+.hum-location-row>span{flex:1}
+.hum-new-location{margin-top:12px;background:#f1f0e9}
+[data-hum-focus]{scroll-margin-top:15px}
+.hum-form{padding:18px;display:grid;gap:12px;border-color:#8eaa94;box-shadow:0 8px 25px #183f2918}
+.hum-form h2{font-size:24px}
+.hum-form p{margin:2px 0;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.hum-form-head{display:flex;justify-content:space-between;align-items:start;gap:10px}
+.hum-form-head>div{min-width:0}
+.hum-form textarea{min-height:80px}
+.hum-secondary{border:1px solid #bac5b8;border-radius:8px;background:#fff;color:var(--ink);padding:9px 13px;font-size:14px!important;font-weight:750;white-space:nowrap!important}
+.hum-actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.hum-actions button{min-height:44px;font-size:14px}
+.hum-stock-grid,.hum-catalog-grid,.hum-journal-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.hum-card{padding:17px;overflow-wrap:anywhere}
+.hum-band{display:flex;align-items:center;gap:8px;color:#795b33;text-transform:uppercase;letter-spacing:.13em;font-size:11px;font-weight:800}
+.hum-band-mark{width:26px;height:30px;font-size:14px;border-width:1px;outline-offset:-4px}
+.hum-card h3{font:500 24px/1.15 Georgia,serif;letter-spacing:-.02em;margin:8px 0 5px;overflow-wrap:anywhere}
+.hum-card-top{display:flex;justify-content:space-between;align-items:start;gap:10px}
+.hum-card-top>div{min-width:0}
+.hum-shape{font-size:14px;color:var(--muted);margin:2px 0 9px}
+.hum-count{display:grid;justify-items:center;min-width:56px;padding:6px;background:#e8eee5;border-radius:10px;font:500 27px Georgia,serif}
+.hum-count small{font-size:10px;font-weight:800;text-transform:uppercase}
+.hum-placements{margin-top:7px}
+.hum-placement{border-top:1px solid var(--line);padding:9px 0 0}
+.hum-placement-facts p{font-size:13px;color:var(--muted);margin:3px 0}
+.hum-placement-facts p:first-child{font-size:15px;color:var(--ink)}
+.hum-placement .hum-actions{margin-top:9px}
+.hum-details{border-top:1px solid var(--line);margin-top:13px;padding-top:4px}
+.hum-details summary,.hum-more summary{display:flex;align-items:center;color:#205b44;font-size:14px;font-weight:750}
+.hum-details p{font-size:13px;color:var(--muted);line-height:1.5}
+.hum-details a,.hum-provider-card a{color:#205b44;text-decoration:underline}
+.hum-more{position:relative}
+.hum-more>div{position:absolute;top:100%;right:0;z-index:5;display:grid;min-width:130px;padding:5px;background:#fffdfa;border:1px solid var(--line);border-radius:9px;box-shadow:0 8px 25px #2344342a}
+.hum-more button{border:0;background:transparent;text-align:left;padding:8px 12px;color:var(--ink)}
+.hum-empty{text-align:center;padding:38px 20px}
+.hum-empty h3{font:500 25px Georgia,serif;margin:0}
+.hum-empty p{color:var(--muted);margin:9px 0 17px}
+.hum-providers h2{font-size:24px}
+.hum-provider-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.hum-provider-card{padding:12px;border:1px solid var(--line);border-radius:10px}
+.hum-provider-card>button{border:0;background:transparent;text-align:left;color:var(--ink);font:500 20px Georgia,serif;overflow-wrap:anywhere}
+.hum-provider-card p{font-size:12px;color:var(--muted)}
+.hum-catalog-card{display:flex;flex-direction:column}
+.hum-catalog-count{margin:12px 0;color:var(--muted)}
+.hum-catalog-count strong{font:500 28px Georgia,serif;color:var(--ink)}
+.hum-catalog-card .hum-actions{margin-top:auto}
+.hum-journal-filter{max-width:360px;font-size:13px;font-weight:750}
+.hum-journal-head{display:flex;justify-content:space-between;gap:10px}
+.hum-journal-head strong{font:500 24px Georgia,serif;color:#795b33;white-space:nowrap}
+.hum-tasting{font:italic 17px/1.5 Georgia,serif;margin:15px 0}
+.hum-photo-grid{display:flex;gap:8px;flex-wrap:wrap}
+.hum-photo-grid img{width:92px;height:92px;border-radius:8px;object-fit:cover}
+.hum-history{gap:0}
+.hum-history h2{margin-bottom:12px}
+.hum-history-row{position:relative;margin:0 0 0 7px;padding:11px 12px 11px 18px;border-left:1px solid #c5d2c7;border-bottom:1px solid var(--line);color:var(--ink);font-size:14px;line-height:1.5}
+.hum-history-dot{position:absolute;left:-5px;top:17px;width:9px;height:9px;border-radius:50%;background:#a4684c}
+.hum-notice{border:1px solid #c7d9c9;border-radius:11px;background:#e8f0e7;padding:13px 16px;margin-top:12px}
+.hum-notice h2{font:500 22px Georgia,serif}
+.hum-pending{border-color:#e0cfaa;background:#f5edda}
+.hum-error{border-color:#dcaea7;background:#fff0ee;color:#82342d}
+.hum-success{color:#205b44}
+@media(max-width:850px){.hum-dashboard-grid,.hum-stock-grid{grid-template-columns:1fr}}
+@media(max-width:600px){
+.hum-shell{padding:13px 14px 60px}
+.hum-top{margin-bottom:8px}
+.hum-top h1{font-size:29px}
+.hum-monogram{width:35px;height:42px;font-size:20px}
+.hum-nav{grid-template-columns:repeat(3,minmax(0,1fr));gap:0}
+.hum-nav button{font-size:14px;padding:7px 2px;min-height:44px}
+.hum-view{padding-top:15px;gap:13px}
+.hum-heading-row h2{font-size:25px}
+.hum-heading-row>.bg-emerald-800{font-size:14px;padding:9px 10px}
+.hum-toolbar label{flex-basis:100%}
+.hum-toolbar button{font-size:14px;padding:8px 10px}
+.hum-form-grid,.hum-provider-grid,.hum-catalog-grid,.hum-journal-grid{grid-template-columns:1fr}
+.hum-metrics{gap:5px}
+.hum-metrics>div{padding:10px 7px}
+.hum-metrics h2{font-size:12px}
+.hum-metrics strong{font-size:28px}
+.hum-metrics button{display:grid;gap:2px}
+.hum-metrics button span{text-align:left;font-size:14px}
+.hum-card{padding:14px}
+.hum-card h3{font-size:21px}
+.hum-form{padding:14px}
+.hum-form-head{align-items:start}
+.hum-form-head h2{font-size:23px}
+.hum-actions button{font-size:14px}
+.hum-location-row>span{flex-basis:100%}
+}
