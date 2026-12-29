@@ -1,6 +1,8 @@
 # Python Imports
 import time
 import logging
+import re
+from uuid import UUID
 
 # 3rd Party Imports
 import httpx
@@ -23,6 +25,9 @@ logger = logging.getLogger("notification_worker")
 
 FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 FCM_URL_TEMPLATE = "https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
+QUOTA_ALERT_TYPE = "codex_quota_alert"
+ACTIVE_ADMINS = "active_admins"
+EVENT_KEY_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 
 def load_credentials():
     credentials = service_account.Credentials.from_service_account_file(
@@ -85,33 +90,119 @@ def send_fcm_notification(
     return response
 
 
-def get_unsent_notifications(conn):
+def quota_alert_target(module: str, data: dict | None) -> str | None:
+    """Classify a valid quota route; invalid quota rows must fail closed."""
+    if module != "Agent" or not isinstance(data, dict):
+        return None
+    if data.get("type") != QUOTA_ALERT_TYPE:
+        return None
+
+    user_id = data.get("user_id")
+    if user_id == ACTIVE_ADMINS and data.get("audience") == ACTIVE_ADMINS:
+        event_key = data.get("event_key")
+        if isinstance(event_key, str) and EVENT_KEY_PATTERN.fullmatch(event_key):
+            return ACTIVE_ADMINS
+        return None
+
+    if "audience" in data or not isinstance(user_id, str):
+        return None
+    try:
+        if str(UUID(user_id)) == user_id:
+            return user_id
+    except ValueError:
+        pass
+    return None
+
+
+def is_quota_or_reserved_notice(data: dict | None) -> bool:
+    return isinstance(data, dict) and (
+        data.get("type") == QUOTA_ALERT_TYPE
+        or data.get("audience") == ACTIVE_ADMINS
+        or data.get("user_id") == ACTIVE_ADMINS
+    )
+
+
+def get_unsent_notifications(conn, *, after: tuple | None = None):
     with conn.cursor() as cur:
         cur.execute("""
             SELECT notifications.id,
                    notifications.title,
                    notifications.body,
-                   notifications.data
+                   notifications.data,
+                   notifications.module,
+                   notifications.created_at
             FROM public.notifications
             WHERE notifications.sent = FALSE
+              AND jsonb_typeof(notifications.data) = 'object'
+              AND (%s::timestamptz IS NULL OR
+                   (notifications.created_at, notifications.id) > (%s::timestamptz, %s))
               AND (
-                  NOT (notifications.data ? 'user_id')
-                  OR EXISTS (
-                      SELECT 1
-                      FROM public.device_push_tokens
-                      WHERE device_push_tokens.is_active = TRUE
-                        AND device_push_tokens.user_id::text = notifications.data->>'user_id'
+                  (
+                      notifications.data->>'type' IS DISTINCT FROM 'codex_quota_alert'
+                      AND notifications.data->>'audience' IS DISTINCT FROM 'active_admins'
+                      AND notifications.data->>'user_id' IS DISTINCT FROM 'active_admins'
+                      AND (
+                          NOT (notifications.data ? 'user_id')
+                          OR EXISTS (
+                              SELECT 1 FROM public.device_push_tokens
+                              WHERE device_push_tokens.is_active = TRUE
+                                AND device_push_tokens.user_id::text = notifications.data->>'user_id'
+                          )
+                      )
+                  )
+                  OR (
+                      notifications.data->>'type' = 'codex_quota_alert'
+                      AND notifications.module = 'Agent'
+                      AND (
+                          (
+                              notifications.data->>'audience' = 'active_admins'
+                              AND notifications.data->>'user_id' = 'active_admins'
+                              AND notifications.data->>'event_key' ~ '^[0-9a-f]{64}$'
+                          )
+                          OR (
+                              NOT (notifications.data ? 'audience')
+                              AND notifications.data->>'user_id' IS NOT NULL
+                              AND notifications.data->>'user_id' <> 'active_admins'
+                          )
+                      )
+                      AND EXISTS (
+                          SELECT 1
+                          FROM public.device_push_tokens AS token
+                          JOIN public.remihub_users AS users ON users.id = token.user_id
+                          WHERE token.is_active = TRUE
+                            AND users.is_active = TRUE
+                            AND users.role = 'admin'
+                            AND (
+                                notifications.data->>'user_id' = 'active_admins'
+                                OR users.id::text = notifications.data->>'user_id'
+                            )
+                      )
                   )
               )
-            ORDER BY created_at ASC
+            ORDER BY notifications.created_at ASC, notifications.id ASC
             LIMIT 10;
-        """)
+        """, (after[0] if after else None,
+              after[0] if after else None,
+              after[1] if after else None))
         return cur.fetchall()
 
 
-def get_active_device_tokens(conn, *, user_id: str | None = None):
+def get_active_device_tokens(conn, *, user_id: str | None = None,
+                             admin_only: bool = False):
     with conn.cursor() as cur:
-        if user_id:
+        if admin_only:
+            cur.execute("""
+                SELECT token.id, token.device_id, token.fcm_token,
+                       token.device_name, token.platform
+                FROM public.device_push_tokens AS token
+                JOIN public.remihub_users AS users ON users.id = token.user_id
+                WHERE token.is_active = TRUE
+                  AND users.is_active = TRUE
+                  AND users.role = 'admin'
+                  AND (%s IS NULL OR users.id::text = %s)
+                ORDER BY token.updated_at DESC NULLS LAST, token.created_at DESC;
+            """, (user_id, user_id))
+        elif user_id:
             cur.execute("""
                 SELECT id, device_id, fcm_token, device_name, platform
                 FROM public.device_push_tokens
@@ -176,9 +267,26 @@ def process_notification(
     title: str,
     body: str,
     data: dict | None = None,
+    module: str | None = None,
 ):
-    target_user_id = data.get("user_id") if isinstance(data, dict) else None
-    device_rows = get_active_device_tokens(conn, user_id=target_user_id)
+    if data is not None and not isinstance(data, dict):
+        logger.warning("Skipping notification %s with invalid data", notif_id)
+        return
+    if is_quota_or_reserved_notice(data):
+        target_user_id = quota_alert_target(module, data)
+        if target_user_id is None:
+            logger.warning("Skipping malformed quota notification %s", notif_id)
+            return
+        device_rows = get_active_device_tokens(
+            conn,
+            user_id=None if target_user_id == ACTIVE_ADMINS else target_user_id,
+            admin_only=True,
+        )
+        push_data = {"type": QUOTA_ALERT_TYPE}
+    else:
+        target_user_id = data.get("user_id") if isinstance(data, dict) else None
+        device_rows = get_active_device_tokens(conn, user_id=target_user_id)
+        push_data = data
 
     if not device_rows:
         logger.info(f"No active device tokens found for notification {notif_id}")
@@ -190,7 +298,7 @@ def process_notification(
         token_id, device_id, fcm_token, device_name, platform = token_row
 
         try:
-            resp = send_fcm_notification(title, body, fcm_token, data=data)
+            resp = send_fcm_notification(title, body, fcm_token, data=push_data)
         except Exception as e:
             logger.error(
                 f"Error sending notification to device_id={device_id} "
@@ -227,6 +335,7 @@ def process_notification(
 
 def run_notification_worker():
     logger.info("Notification worker started")
+    after = None
 
     while True:
         try:
@@ -235,14 +344,20 @@ def run_notification_worker():
             time.sleep(10)
             continue
         try:
-            rows = get_unsent_notifications(conn)
+            rows = get_unsent_notifications(conn, after=after) if after else get_unsent_notifications(conn)
+            if not rows and after:
+                after = None
+                rows = get_unsent_notifications(conn)
 
             if rows:
                 logger.debug(f"Processing {len(rows)} pending notifications")
 
             for row in rows:
-                notif_id, title, body, data = row
-                process_notification(conn, notif_id, title, body, data=data)
+                notif_id, title, body, data, module, created_at = row
+                process_notification(conn, notif_id, title, body, data=data, module=module)
+
+            if rows:
+                after = (rows[-1][5], rows[-1][0])
 
             conn.commit()
         except Exception as e:
