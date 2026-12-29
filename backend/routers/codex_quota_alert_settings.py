@@ -14,7 +14,19 @@ router = APIRouter(prefix="/auth/codex-quota-alert-settings", tags=["Codex quota
 
 class CodexQuotaAlertSettingsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    threshold_percent: Annotated[StrictInt, Field(ge=1, le=100)]
+    threshold_percent: Annotated[
+        StrictInt,
+        Field(
+            ge=1,
+            le=100,
+            description=(
+                "Percent of a five-hour or weekly Codex allowance remaining. An observed "
+                "allowance at or below this value qualifies for one alert when it resets to "
+                "100% remaining and usage is available. Reaching the threshold alone does "
+                "not send an alert; untouched allowances never qualify."
+            ),
+        ),
+    ]
 
 
 @router.get("")

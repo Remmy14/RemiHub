@@ -58,6 +58,13 @@ class CodexQuotaAlertSettingsTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             router.CodexQuotaAlertSettingsRequest.model_validate({})
 
+    def test_request_schema_defines_remaining_allowance_contract(self):
+        field = router.CodexQuotaAlertSettingsRequest.model_json_schema()["properties"]["threshold_percent"]
+        self.assertEqual((field["minimum"], field["maximum"]), (1, 100))
+        self.assertIn("remaining", field["description"])
+        self.assertIn("resets to 100%", field["description"])
+        self.assertIn("untouched allowances never qualify", field["description"])
+
     def test_get_and_put_require_admin_even_in_transition(self):
         for method in ("GET", "PUT"):
             routes = [route for route in router.router.routes

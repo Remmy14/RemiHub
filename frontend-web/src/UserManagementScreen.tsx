@@ -70,7 +70,7 @@ function CodexQuotaAlertSettingsSection() {
     <section aria-labelledby="codex-alert-heading" className="mt-6 rounded-lg border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
       <h2 id="codex-alert-heading" className="text-xl font-bold">Codex usage reset alerts</h2>
       <p id="codex-alert-help" className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
-        Active admins receive a notification when a five-hour or weekly allowance resets after observed usage reached or exceeded this percentage. Reaching the threshold alone does not send a notification.
+        An observed five-hour or weekly allowance qualifies when its percent remaining is at or below this setting. Active admins receive one notification when that allowance resets to 100% remaining and usage data is available. Reaching the threshold alone sends nothing.
       </p>
       {loading && <p role="status" className="mt-5 text-sm text-slate-600">Loading alert threshold…</p>}
       {!loading && loadError && draft === null && (
@@ -81,16 +81,18 @@ function CodexQuotaAlertSettingsSection() {
       )}
       {draft !== null && (
         <form onSubmit={save} className="mt-5">
-          <label htmlFor="codex-alert-percent" className="block text-sm font-semibold text-slate-900">Usage threshold (%)</label>
+          <label htmlFor="codex-alert-percent" className="block text-sm font-semibold text-slate-900">Allowance remaining threshold (%)</label>
           <div className="mt-2 flex w-full max-w-40 items-center rounded-md border border-slate-300 bg-white focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-200">
             <input id="codex-alert-percent" type="text" inputMode="numeric" autoComplete="off" value={draft}
-              aria-invalid={!valid} aria-describedby={`codex-alert-help${!valid ? " codex-alert-validation" : ""}`}
+              aria-invalid={!valid} aria-describedby={`codex-alert-help codex-alert-example${!valid ? " codex-alert-validation" : ""}`}
               onChange={(event) => { setDraft(event.target.value); setSaveError(null); setMessage(null); }}
               disabled={saving} className="min-w-0 w-full rounded-l-md px-3 py-2 text-base text-slate-950 outline-none disabled:bg-slate-100" />
             <span aria-hidden="true" className="pr-3 text-sm font-semibold text-slate-600">%</span>
           </div>
           {!valid && <p id="codex-alert-validation" role="alert" className="mt-2 text-sm text-red-700">Enter a whole percentage from 1 to 100.</p>}
-          <p className="mt-2 text-xs text-slate-500">100% keeps full-exhaustion behavior.</p>
+          <p id="codex-alert-example" className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
+            At 95%, 96% remaining does not qualify; 95% and 6% do. At 100%, any observed usage qualifies, but an untouched allowance never does.
+          </p>
           <button type="submit" disabled={!changed || saving} className="button mt-4 w-full disabled:cursor-not-allowed disabled:bg-slate-400 sm:w-auto">
             {saving ? "Saving…" : "Save alert threshold"}
           </button>
