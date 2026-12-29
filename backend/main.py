@@ -52,6 +52,7 @@ from backend.routers import (
         app_update,
         auth,
         landing_page_settings,
+        codex_quota_alert_settings,
         auto_logins,
         autographs,
         fieldwatch,
@@ -178,6 +179,7 @@ app.add_middleware(QARouteBoundary)
 # testable while the rest of the API is temporarily in transition mode.
 app.include_router(auth.router)
 app.include_router(landing_page_settings.router)
+app.include_router(codex_quota_alert_settings.router)
 
 # The Agent implementation runs independently; this authenticated proxy
 # preserves the portal API contract while enforcing admin access here.

@@ -5,6 +5,8 @@ import { enrollMember, listEnrolledUsers, updateMemberAccess } from "./api/users
 import type { EnrolledUser } from "./api/usersApi";
 import { loadLandingPageSettings, saveLandingPageSettings } from "./api/landingPageSettingsApi";
 import type { LandingPageSettings } from "./api/landingPageSettingsApi";
+import { loadCodexQuotaAlertSettings, saveCodexQuotaAlertSettings } from "./api/codexQuotaAlertSettingsApi";
+import { parseCodexAlertThreshold } from "./codexQuotaAlertPresentation";
 import { accountStatusLabel, grantOptions, lastLoginLabel, replacementGrants } from "./userManagementPresentation";
 
 function errorMessage(error: unknown): string {
@@ -16,6 +18,89 @@ const settingsTabs: Array<{ id: SettingsTab; label: string }> = [
   { id: "portal", label: "Portal" },
   { id: "users", label: "User Management" },
 ];
+
+function CodexQuotaAlertSettingsSection() {
+  const [saved, setSaved] = useState<number | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const parsed = draft === null ? null : parseCodexAlertThreshold(draft);
+  const valid = parsed !== null;
+  const changed = parsed !== null && parsed !== saved;
+
+  useEffect(() => {
+    let active = true;
+    void loadCodexQuotaAlertSettings().then((settings) => {
+      if (active) {
+        setSaved(settings.threshold_percent);
+        setDraft(String(settings.threshold_percent));
+        setLoadError(null);
+      }
+    }).catch((caught: unknown) => {
+      if (active) setLoadError(errorMessage(caught));
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [loadAttempt]);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (parsed === null || !changed || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    setMessage(null);
+    try {
+      const updated = await saveCodexQuotaAlertSettings(parsed);
+      setSaved(updated.threshold_percent);
+      setDraft(String(updated.threshold_percent));
+      setMessage("Codex alert threshold saved.");
+    } catch (caught) {
+      setSaveError(errorMessage(caught));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="codex-alert-heading" className="mt-6 rounded-lg border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+      <h2 id="codex-alert-heading" className="text-xl font-bold">Codex usage reset alerts</h2>
+      <p id="codex-alert-help" className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
+        Active admins receive a notification when a five-hour or weekly allowance resets after observed usage reached or exceeded this percentage. Reaching the threshold alone does not send a notification.
+      </p>
+      {loading && <p role="status" className="mt-5 text-sm text-slate-600">Loading alert threshold…</p>}
+      {!loading && loadError && draft === null && (
+        <div className="mt-5">
+          <p role="alert" className="text-sm text-red-700">Could not load the alert threshold: {loadError}</p>
+          <button type="button" className="button mt-3" onClick={() => { setLoading(true); setLoadError(null); setLoadAttempt((current) => current + 1); }}>Retry loading</button>
+        </div>
+      )}
+      {draft !== null && (
+        <form onSubmit={save} className="mt-5">
+          <label htmlFor="codex-alert-percent" className="block text-sm font-semibold text-slate-900">Usage threshold (%)</label>
+          <div className="mt-2 flex w-full max-w-40 items-center rounded-md border border-slate-300 bg-white focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-200">
+            <input id="codex-alert-percent" type="text" inputMode="numeric" autoComplete="off" value={draft}
+              aria-invalid={!valid} aria-describedby={`codex-alert-help${!valid ? " codex-alert-validation" : ""}`}
+              onChange={(event) => { setDraft(event.target.value); setSaveError(null); setMessage(null); }}
+              disabled={saving} className="min-w-0 w-full rounded-l-md px-3 py-2 text-base text-slate-950 outline-none disabled:bg-slate-100" />
+            <span aria-hidden="true" className="pr-3 text-sm font-semibold text-slate-600">%</span>
+          </div>
+          {!valid && <p id="codex-alert-validation" role="alert" className="mt-2 text-sm text-red-700">Enter a whole percentage from 1 to 100.</p>}
+          <p className="mt-2 text-xs text-slate-500">100% keeps full-exhaustion behavior.</p>
+          <button type="submit" disabled={!changed || saving} className="button mt-4 w-full disabled:cursor-not-allowed disabled:bg-slate-400 sm:w-auto">
+            {saving ? "Saving…" : "Save alert threshold"}
+          </button>
+          {saveError && <p role="alert" className="mt-3 text-sm text-red-700">Could not save the alert threshold: {saveError} Check your connection and try again.</p>}
+          {message && <p role="status" className="mt-3 text-sm font-semibold text-emerald-700">{message}</p>}
+        </form>
+      )}
+    </section>
+  );
+}
 
 function LandingPageSettingsSection() {
   const [saved, setSaved] = useState<LandingPageSettings | null>(null);
@@ -260,6 +345,7 @@ export default function UserManagementScreen({ initialTab = "portal" }: { initia
       </div>
 
       <div id="settings-panel-portal" role="tabpanel" aria-labelledby="settings-tab-portal" hidden={activeTab !== "portal"} tabIndex={0}>
+        <CodexQuotaAlertSettingsSection />
         <LandingPageSettingsSection />
       </div>
 
