@@ -6,7 +6,10 @@ import type {
   CodexExecution, CodexQuota, CodexStageConfiguration, CodexSummary,
   CodexTokenAggregate, CodexUsageWindow,
 } from "./api/agentApi";
-import { derivedInputTokens, remainingQuota } from "./usageMetrics";
+import {
+  DEFAULT_PACE_TOLERANCE, derivedInputTokens, parsePaceTolerance, quotaPaceReliable,
+  readPaceTolerance, remainingQuota, savePaceTolerance, usagePace,
+} from "./usageMetrics";
 
 const number = new Intl.NumberFormat();
 const QUOTA_REFRESH_MS = 300_000;
@@ -69,11 +72,17 @@ function tokenMetrics(aggregate: CodexTokenAggregate) {
   ];
 }
 
-function QuotaWindow({ window, now }: { window: CodexUsageWindow; now: number }) {
+function QuotaWindow({ window, now, tolerance, reliable }: {
+  window: CodexUsageWindow; now: number; tolerance: number; reliable: boolean;
+}) {
   const remaining = remainingQuota(window.used_percent, window.status);
   const used = remaining == null ? null : 100 - remaining;
+  const pace = usagePace(window.used_percent, window.status, window.duration_minutes,
+    window.reset_at, now, tolerance, reliable);
+  const paceText = pace?.status === "over" ? "Over pace" : pace?.status === "on" ? "On pace" :
+    pace?.status === "spare" ? "Usage to spare" : "Pace unavailable";
   return <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
-    <div className="text-sm font-bold text-slate-900">
+    <div className="break-words text-sm font-bold text-slate-900">
       {windowLabel(window)}
     </div>
     <p className="mt-1 text-xl font-black tabular-nums text-slate-950">{remaining == null ? "Unavailable" : `${remaining}% remaining`}</p>
@@ -85,21 +94,57 @@ function QuotaWindow({ window, now }: { window: CodexUsageWindow; now: number })
       </div>
       <p className="mt-2 text-xs text-slate-600">{used}% used</p>
     </>}
+    <div className="mt-3 rounded-md border border-slate-200 bg-white px-3 py-2">
+      <p aria-label={`${windowLabel(window)} usage pace: ${paceText}`} className="text-sm font-bold text-slate-900">{paceText}</p>
+      {pace && <p className="text-xs text-slate-600">Ideal {pace.idealRemaining}% remaining · ±{tolerance} points</p>}
+    </div>
     <p className="mt-2 text-xs text-slate-600">{countdown(window.reset_at, now)}</p>
     {window.reset_at && <p className="text-xs text-slate-500">{formatDate(window.reset_at)}</p>}
   </div>;
 }
 
-function QuotaPanel({ quota, error, loading, now }: {
+export function QuotaPanel({ quota, error, loading, now, synthetic = false }: {
   quota: CodexQuota | null; error: string | null; loading: boolean; now: number;
+  synthetic?: boolean;
 }) {
-  const collectedTime = quota?.collected_at ? new Date(quota.collected_at).getTime() : NaN;
-  const clientStale = quota?.status === "available" && (!Number.isFinite(collectedTime) || now - collectedTime > 900_000);
+  const [tolerance, setTolerance] = useState(() => {
+    try { return typeof window === "undefined" ? DEFAULT_PACE_TOLERANCE : readPaceTolerance(window.localStorage); }
+    catch { return DEFAULT_PACE_TOLERANCE; }
+  });
+  const [toleranceDraft, setToleranceDraft] = useState(() => String(tolerance));
+  function changeTolerance(value: string) {
+    setToleranceDraft(value);
+    const parsed = parsePaceTolerance(value);
+    if (parsed === null) return;
+    setTolerance(parsed);
+    try { savePaceTolerance(window.localStorage, parsed); } catch { /* Keep the in-memory choice. */ }
+  }
+  const toleranceInvalid = parsePaceTolerance(toleranceDraft) === null;
+  const clientStale = quota?.status === "available" &&
+    !quotaPaceReliable(quota.status, quota.collected_at, null, now);
   const warning = clientStale || quota?.status === "stale" || quota?.status === "collection_failed" || !!error;
+  const reliable = quotaPaceReliable(quota?.status, quota?.collected_at, error, now);
   return <section aria-label="Codex account quota" className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <h3 className="text-lg font-black text-slate-950">Account quota</h3>
-      <span className="text-xs text-slate-500">Collector interval: five minutes</span>
+      <span className="text-xs text-slate-500">{synthetic ? "Synthetic example · no live quota" : "Collector interval: five minutes"}</span>
+    </div>
+    <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-700">
+      <label htmlFor={synthetic ? "qa-pace-tolerance" : "pace-tolerance"} className="font-semibold">On pace range</label>
+      <span aria-hidden="true">±</span>
+      <input id={synthetic ? "qa-pace-tolerance" : "pace-tolerance"} type="number" min="0" max="100" step="1"
+        value={toleranceDraft} onChange={(event) => changeTolerance(event.target.value)}
+        onBlur={() => setToleranceDraft(String(tolerance))}
+        aria-invalid={toleranceInvalid}
+        aria-describedby={`${synthetic ? "qa-pace-tolerance-help" : "pace-tolerance-help"}${toleranceInvalid ? ` ${synthetic ? "qa-pace-tolerance-error" : "pace-tolerance-error"}` : ""}`}
+        className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-sm tabular-nums focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700" />
+      <span>percentage points</span>
+      <span id={synthetic ? "qa-pace-tolerance-help" : "pace-tolerance-help"} className="text-xs text-slate-500">
+        Changes apply immediately and are saved in this browser.
+      </span>
+      {toleranceInvalid && <span id={synthetic ? "qa-pace-tolerance-error" : "pace-tolerance-error"} className="text-xs text-red-700">
+        Enter a whole number from 0 to 100. The previous range still applies.
+      </span>}
     </div>
     {loading && !quota && <p role="status" className="mt-3 text-sm text-slate-600">Loading quota…</p>}
     {warning && <p role="alert" className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">
@@ -115,10 +160,11 @@ function QuotaPanel({ quota, error, loading, now }: {
       {quota.buckets.length === 0 && quota.status !== "unavailable" && <p className="mt-3 text-sm text-slate-600">No quota windows were reported.</p>}
       <div className="mt-3 grid min-w-0 gap-3 lg:grid-cols-2">
         {quota.buckets.map((bucket, index) => <div key={`${bucket.limit_id ?? "limit"}-${index}`} className="min-w-0 rounded-lg border border-slate-200 p-3">
-          <h4 className="font-bold text-slate-900">{bucket.limit_name || bucket.limit_id || "Codex limit"}</h4>
+          <h4 className="break-words font-bold text-slate-900">{bucket.limit_name || bucket.limit_id || "Codex limit"}</h4>
           <div className="mt-1 text-xs text-slate-600">Plan: {bucket.plan_type || "Unavailable"}{bucket.model_slug && ` · ${bucket.model_slug}`}</div>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">{bucket.windows.map((window, windowIndex) =>
-            <QuotaWindow key={`${window.name}-${windowIndex}`} window={window} now={now} />)}</div>
+            <QuotaWindow key={`${window.name}-${windowIndex}`} window={window} now={now}
+              tolerance={tolerance} reliable={reliable} />)}</div>
           {bucket.windows.length === 0 && <p className="mt-3 text-sm text-slate-600">No windows available for this limit.</p>}
           {bucket.credits && <p className="mt-2 text-xs text-slate-600">Additional usage: {bucket.credits.balance != null ? `balance ${bucket.credits.balance}` :
             bucket.credits.unlimited === true ? "unlimited" : bucket.credits.has_credits === true ? "available" :

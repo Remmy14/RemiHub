@@ -64,3 +64,16 @@ test("reviewer Releases tabpanel has both visible headings and no denial or serv
   assert.match(source, /id="agent-reviewer-panel-releases" role="tabpanel"[\s\S]*?<section aria-label="Agent releases"[^>]*>\s*<h2[^>]*>Manual releases<\/h2>\s*<h3[^>]*>Release history<\/h3>\s*\{releases\.map/);
   assert.doesNotMatch(source, /Agent service unavailable|<h[1-6][^>]*>Access denied<\/h[1-6]>/);
 });
+
+test("QA reviewer offers local synthetic quota in the shared panel without a quota request", () => {
+  const reviewer = readFileSync(new URL("../src/AgentReviewerScreen.tsx", import.meta.url), "utf8");
+  const quotaPanel = readFileSync(new URL("../src/CodexUsage.tsx", import.meta.url), "utf8");
+  assert.match(reviewer, /Synthetic Codex Usage<\/button>/);
+  assert.match(reviewer, /<QuotaPanel quota=\{displayedQuota\} error=\{quotaExample === "error" \? "Synthetic refresh error" : null\}/);
+  assert.doesNotMatch(reviewer, /getCodexQuota|\/agent\/usage\/quota/);
+  assert.match(quotaPanel, /export function QuotaPanel/);
+  assert.match(reviewer, /reviewerTabs: ReviewerTab\[\] = \["cards", "releases", "synthetic-usage"\]/);
+  for (const state of ["Current windows", "Stale reading", "Refresh error", "No windows"]) {
+    assert.match(reviewer, new RegExp(state));
+  }
+});
