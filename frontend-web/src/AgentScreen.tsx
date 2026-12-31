@@ -1240,7 +1240,9 @@ function CardDetail({
 }
 
 function AdminAgentScreen() {
-  const [activeTab, setActiveTab] = useState<"cards" | "backlog" | "usage" | "statistics" | "releases">("cards");
+  const [activeTab, setActiveTab] = useState<"cards" | "backlog" | "usage" | "statistics" | "releases">(
+    new URLSearchParams(window.location.search).get("tab") === "usage" ? "usage" : "cards",
+  );
   const tablistRef = useRef<HTMLDivElement>(null);
   const [scrollToPromotedCard, setScrollToPromotedCard] = useState(false);
   const [backlogDirty, setBacklogDirty] = useState(false);

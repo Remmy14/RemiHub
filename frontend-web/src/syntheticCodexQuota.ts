@@ -30,3 +30,21 @@ export function syntheticCodexQuota(now: number): CodexQuota {
     metric_statuses: {},
   };
 }
+
+export type SyntheticQuotaState = "populated" | "over" | "unavailable" | "stale" | "failed" | "expired" | "loading";
+
+export function syntheticCodexQuotaState(now: number, state: SyntheticQuotaState): CodexQuota {
+  const quota = syntheticCodexQuota(now);
+  if (state === "over") return { ...quota, buckets: quota.buckets.map((bucket) => ({
+    ...bucket, windows: bucket.windows.map((window) => window.duration_minutes === 10_080
+      ? { ...window, used_percent: 30, remaining_percent: 70 } : window),
+  })) };
+  if (state === "unavailable") return { ...quota, status: "unavailable", buckets: [] };
+  if (state === "stale") return { ...quota, status: "stale", collected_at: new Date(now - 20 * 60_000).toISOString() };
+  if (state === "failed") return { ...quota, status: "collection_failed", collected_at: new Date(now - 20 * 60_000).toISOString() };
+  if (state === "expired") return { ...quota, buckets: quota.buckets.map((bucket) => ({
+    ...bucket, windows: bucket.windows.map((window) => window.duration_minutes === 10_080
+      ? { ...window, reset_at: new Date(now - 60_000).toISOString() } : window),
+  })) };
+  return quota;
+}

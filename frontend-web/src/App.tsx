@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import AgentScreen from "./AgentScreen";
+import { CodexHomeCard, SyntheticCodexDetail } from "./CodexHomeCard";
 import { canOpenAgent, qaAgentReviewer } from "./agentAccess";
 import AdventuresScreen from "./AdventuresScreen";
 import { AuthProvider, useAuth } from "./auth/AuthProvider";
@@ -520,6 +521,7 @@ function PortalHome() {
         </div>
 
         <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {user?.role === "admin" && <CodexHomeCard />}
           {availableModules.map((module) => (
             <a
               className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow"
@@ -650,6 +652,10 @@ function PrivateApp() {
   }
 
   if (path.startsWith("/agent")) {
+    if (user?.role === "admin" && qaAgentReviewer(user, import.meta.env.MODE) &&
+        new URLSearchParams(window.location.search).get("tab") === "usage") {
+      return <PortalLayout><SyntheticCodexDetail /></PortalLayout>;
+    }
     return (
       <PortalLayout>
         <AgentScreen readOnly={qaAgentReviewer(user, import.meta.env.MODE)} />

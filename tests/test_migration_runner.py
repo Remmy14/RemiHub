@@ -55,7 +55,8 @@ class MigrationDiscoveryTests(unittest.TestCase):
         self.assertGreater(migrations[-1].version, HISTORICAL_MIGRATIONS[-1][0])
         by_version = {migration.version: migration for migration in migrations}
         for version, name in (("0025", "finance_health_monitor"),
-                              ("0026", "finance_connection_verification")):
+                              ("0026", "finance_connection_verification"),
+                              ("0052", "codex_pace_preferences")):
             with self.subTest(version=version):
                 migration = by_version[version]
                 self.assertEqual(migration.name, name)

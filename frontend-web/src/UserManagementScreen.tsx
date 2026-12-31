@@ -7,6 +7,10 @@ import { loadLandingPageSettings, saveLandingPageSettings } from "./api/landingP
 import type { LandingPageSettings } from "./api/landingPageSettingsApi";
 import { loadCodexQuotaAlertSettings, saveCodexQuotaAlertSettings } from "./api/codexQuotaAlertSettingsApi";
 import { parseCodexAlertThreshold } from "./codexQuotaAlertPresentation";
+import { loadPacePreference, savePacePreference, syntheticPacePreferences } from "./api/pacePreferencesApi";
+import type { PacePreference } from "./api/pacePreferencesApi";
+import { useAuth } from "./auth/AuthProvider";
+import { PACE_TOLERANCE_KEY, parsePaceTolerance } from "./usageMetrics";
 import { accountStatusLabel, grantOptions, lastLoginLabel, replacementGrants } from "./userManagementPresentation";
 
 function errorMessage(error: unknown): string {
@@ -18,6 +22,85 @@ const settingsTabs: Array<{ id: SettingsTab; label: string }> = [
   { id: "portal", label: "Portal" },
   { id: "users", label: "User Management" },
 ];
+
+function PaceToleranceSettingsSection() {
+  const { user } = useAuth();
+  const [preference, setPreference] = useState<PacePreference | null>(null);
+  const [draft, setDraft] = useState("2");
+  const [legacy, setLegacy] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const parsed = parsePaceTolerance(draft);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setPreference(null);
+    void loadPacePreference(user?.id).then((next) => {
+      if (!active) return;
+      if (!Number.isInteger(next.pace_tolerance_points) || next.pace_tolerance_points < 0 || next.pace_tolerance_points > 100) {
+        throw new Error("Invalid tolerance from server");
+      }
+      setPreference(next);
+      setDraft(String(next.pace_tolerance_points));
+      setError(null);
+      try { setLegacy(parsePaceTolerance(window.localStorage.getItem(PACE_TOLERANCE_KEY))); }
+      catch { setLegacy(null); }
+    }).catch((caught: unknown) => { if (active) setError(errorMessage(caught)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [user?.id, attempt]);
+
+  async function persist(points: number, importIfUnset: boolean) {
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const saved = await savePacePreference(points, importIfUnset, user?.id);
+      setPreference(saved);
+      setDraft(String(saved.pace_tolerance_points));
+      setLegacy(null);
+      try { window.localStorage.removeItem(PACE_TOLERANCE_KEY); } catch { /* Browser storage can be disabled. */ }
+      setMessage(importIfUnset && saved.pace_tolerance_points !== points
+        ? "A newer server setting was kept." : "On-pace tolerance saved.");
+    } catch (caught) { setError(errorMessage(caught)); }
+    finally { setSaving(false); }
+  }
+
+  return <section aria-labelledby="codex-pace-heading" className="mt-6 rounded-lg border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+    <h2 id="codex-pace-heading" className="text-xl font-bold">Codex weekly pace</h2>
+    <p id="codex-pace-help" className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
+      On-pace tolerance is measured in percentage points. A weekly reading within ±2 points of its target is On pace by default. This changes only the pace label, not your allowance or reset alerts.
+    </p>
+    {syntheticPacePreferences && <p className="mt-2 text-xs font-semibold text-blue-800">Synthetic QA preference, saved only in this browser.</p>}
+    {loading && <p role="status" className="mt-4 text-sm text-slate-600">Loading tolerance…</p>}
+    {!loading && !preference && <button type="button" className="button mt-4" onClick={() => setAttempt((value) => value + 1)}>Retry loading</button>}
+    {preference && <form className="mt-5" onSubmit={(event) => { event.preventDefault(); if (parsed !== null) void persist(parsed, false); }}>
+      <label htmlFor="codex-pace-points" className="block text-sm font-semibold text-slate-900">On-pace tolerance (percentage points)</label>
+      <div className="mt-2 flex max-w-44 items-center rounded-md border border-slate-300 bg-white focus-within:ring-2 focus-within:ring-blue-200">
+        <span aria-hidden="true" className="pl-3 text-slate-600">±</span>
+        <input id="codex-pace-points" type="text" inputMode="numeric" autoComplete="off" value={draft}
+          aria-invalid={parsed === null} aria-describedby={`codex-pace-help${parsed === null ? " codex-pace-validation" : ""}`}
+          onChange={(event) => { setDraft(event.target.value); setMessage(null); }}
+          disabled={saving} className="min-w-0 w-full rounded-md px-3 py-2 text-base outline-none disabled:bg-slate-100" />
+      </div>
+      {parsed === null && <p id="codex-pace-validation" role="alert" className="mt-2 text-sm text-red-700">Enter a whole number from 0 to 100.</p>}
+      <button type="submit" className="button mt-4" disabled={saving || parsed === null || parsed === preference.pace_tolerance_points}>
+        {saving ? "Saving…" : "Save tolerance"}
+      </button>
+      {!preference.pace_tolerance_is_set && legacy !== null && <div className="mt-5 rounded-md border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
+        <p>This browser has an older ±{legacy} point value without an account label. Confirm that it belongs to {user?.email || "this account"} before importing it.</p>
+        <button type="button" className="mt-3 rounded-md border border-blue-700 px-3 py-2 font-semibold hover:bg-blue-100" disabled={saving}
+          onClick={() => void persist(legacy, true)}>Use this browser value</button>
+      </div>}
+      {message && <p role="status" className="mt-3 text-sm font-semibold text-emerald-700">{message}</p>}
+    </form>}
+    {error && <p role="alert" className="mt-3 text-sm text-red-700">Could not load or save tolerance: {error}</p>}
+  </section>;
+}
 
 function CodexQuotaAlertSettingsSection() {
   const [saved, setSaved] = useState<number | null>(null);
@@ -347,6 +430,7 @@ export default function UserManagementScreen({ initialTab = "portal" }: { initia
       </div>
 
       <div id="settings-panel-portal" role="tabpanel" aria-labelledby="settings-tab-portal" hidden={activeTab !== "portal"} tabIndex={0}>
+        <PaceToleranceSettingsSection />
         <CodexQuotaAlertSettingsSection />
         <LandingPageSettingsSection />
       </div>

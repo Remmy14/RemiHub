@@ -24,6 +24,11 @@ def principal(user_id):
 
 
 class PortalQuickAccessTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(
+            portal_preferences.codex_pace_preferences_service, "get_tolerance", return_value=None
+        ))
+
     def test_strict_auth(self):
         with self.assertRaises(HTTPException) as raised:
             require_current_principal(None)

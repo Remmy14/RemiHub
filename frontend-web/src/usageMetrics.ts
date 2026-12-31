@@ -5,6 +5,15 @@ export function remainingQuota(used: number | null, status: string): number | nu
 
 export const DEFAULT_PACE_TOLERANCE = 2;
 export const PACE_TOLERANCE_KEY = "codex-usage-pace-tolerance-v1";
+export const formatPacePoints = (value: number): string =>
+  new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value);
+
+// The model's delta is target minus actual remaining, so its sign is opposite
+// the direction of the remaining quota shown to the user.
+export function remainingDeviationText(deviationPoints: number): string {
+  if (deviationPoints === 0) return "at target";
+  return `${formatPacePoints(Math.abs(deviationPoints))} points ${deviationPoints > 0 ? "below" : "above"} target`;
+}
 
 export function parsePaceTolerance(value: string | null): number | null {
   if (value === null || !/^(?:0|[1-9]\d*)$/.test(value)) return null;
@@ -35,6 +44,38 @@ export function quotaPaceReliable(
 }
 
 export type UsagePace = { status: "over" | "on" | "spare"; idealRemaining: number } | null;
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const WEEKLY_TARGETS = [100, 75, 50, 30, 20, 15, 10, 0] as const;
+
+export function weeklyTargetRemaining(elapsedMs: number): number | null {
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 0 || elapsedMs > WEEK_MS) return null;
+  const elapsedDays = elapsedMs / (24 * 60 * 60 * 1000);
+  if (elapsedDays === 7) return 0;
+  const day = Math.floor(elapsedDays);
+  return WEEKLY_TARGETS[day] + (WEEKLY_TARGETS[day + 1] - WEEKLY_TARGETS[day]) * (elapsedDays - day);
+}
+
+export type WeeklyPace = { status: "over" | "on" | "under"; targetRemaining: number; deviationPoints: number };
+
+export function weeklyUsagePace(
+  usedPercent: number | null, windowStatus: string, durationMinutes: number | null,
+  resetAt: string | null, now: number, tolerance: number, reliable: boolean,
+): WeeklyPace | null {
+  if (!reliable || windowStatus !== "available" || durationMinutes !== 10_080 ||
+      usedPercent == null || !Number.isFinite(usedPercent) || usedPercent < 0 || usedPercent > 100 ||
+      !resetAt || !Number.isFinite(now) || !Number.isInteger(tolerance) || tolerance < 0 || tolerance > 100) return null;
+  const reset = Date.parse(resetAt);
+  if (!Number.isFinite(reset) || now >= reset) return null;
+  const targetRemaining = weeklyTargetRemaining(now - (reset - WEEK_MS));
+  if (targetRemaining === null) return null;
+  const deviationPoints = targetRemaining - (100 - usedPercent);
+  return {
+    targetRemaining,
+    deviationPoints,
+    status: deviationPoints > tolerance ? "over" : deviationPoints < -tolerance ? "under" : "on",
+  };
+}
 
 export function usagePace(
   usedPercent: number | null, windowStatus: string, durationMinutes: number | null,
