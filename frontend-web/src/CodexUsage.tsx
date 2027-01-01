@@ -7,7 +7,8 @@ import type {
   CodexTokenAggregate, CodexUsageWindow,
 } from "./api/agentApi";
 import {
-  derivedInputTokens, formatPacePoints, quotaPaceReliable, remainingQuota, usagePace, weeklyUsagePace,
+  derivedInputTokens, formatPacePoints, quotaPaceReliable, remainingDeviationText, remainingQuota,
+  usagePace, weeklyTargetRemaining, weeklyUsagePace,
 } from "./usageMetrics";
 import { usePaceTolerance } from "./usePaceTolerance";
 
@@ -55,7 +56,7 @@ function label(value: string): string {
 
 function windowLabel(window: CodexUsageWindow): string {
   if (window.duration_minutes === 300) return "Five-hour window";
-  if (window.duration_minutes === 10_080) return "Weekly window";
+  if (window.duration_minutes === 10_080) return "Weekly Usage";
   return label(window.name);
 }
 
@@ -72,42 +73,84 @@ function tokenMetrics(aggregate: CodexTokenAggregate) {
   ];
 }
 
+const WEEK_DAY_MS = 86_400_000;
+const WEEK_MS = 7 * WEEK_DAY_MS;
+
+function WeeklyBurndown({ window, now, tolerance, reliable }: {
+  window: CodexUsageWindow; now: number; tolerance: number; reliable: boolean;
+}) {
+  const pace = weeklyUsagePace(window.used_percent, window.status, window.duration_minutes,
+    window.reset_at, now, tolerance, reliable);
+  const remaining = remainingQuota(window.used_percent, window.status);
+  const elapsed = pace && window.reset_at ? now - (Date.parse(window.reset_at) - WEEK_MS) : null;
+  const markerX = elapsed == null ? null : 12 + elapsed / WEEK_MS * 256;
+  const markerY = remaining == null ? null : 12 + (100 - remaining) / 100 * 64;
+  const targetPoints = Array.from({ length: 8 }, (_, day) =>
+    `${12 + day / 7 * 256},${12 + (100 - (weeklyTargetRemaining(day * WEEK_DAY_MS) ?? 0)) / 100 * 64}`).join(" ");
+  const paceText = pace?.status === "over" ? "Over pace" : pace?.status === "under" ? "Under pace" : "On pace";
+  const expired = window.reset_at && Number.isFinite(Date.parse(window.reset_at)) && Date.parse(window.reset_at) <= now;
+  return <section aria-label="Burndown" className="min-w-0 rounded-lg border border-slate-200 bg-white p-3">
+    <h5 className="text-sm font-bold text-slate-900">Burndown</h5>
+    {pace && remaining != null && markerX != null && markerY != null ? <>
+      <svg className="mt-2 h-24 w-full" viewBox="0 0 280 100" role="img"
+        aria-label={`Weekly target curve from 100 to 0 percent remaining; current target ${formatPacePoints(pace.targetRemaining)} percent; current actual ${formatPacePoints(remaining)} percent. No actual history is shown.`}>
+        <line x1="12" y1="76" x2="268" y2="76" stroke="#cbd5e1" strokeWidth="1" />
+        <polyline points={targetPoints} fill="none" stroke="#475569" strokeWidth="2" strokeLinejoin="round" />
+        <circle cx={markerX} cy={markerY} r="5" fill="#2563eb" stroke="white" strokeWidth="2" />
+        <text x="12" y="94" fontSize="10" fill="#475569">Start</text>
+        <text x="268" y="94" fontSize="10" fill="#475569" textAnchor="end">Reset</text>
+      </svg>
+      <p className="text-xs text-slate-600">Target path · blue dot is current remaining</p>
+      <p className="mt-2 text-sm font-bold text-slate-900">{paceText}</p>
+      <p className="mt-1 text-xs leading-5 text-slate-600">Target now {formatPacePoints(pace.targetRemaining)}% remaining</p>
+      <p className="text-xs leading-5 text-slate-600">Remaining is {remainingDeviationText(pace.deviationPoints)} · ±{tolerance} points on pace</p>
+    </> : <p className="mt-2 text-sm text-slate-600">{expired ? "Awaiting refreshed quota after reset." :
+      "Comparison available after a fresh weekly reading and pace preference."}</p>}
+  </section>;
+}
+
 function QuotaWindow({ window, now, tolerance, reliable }: {
   window: CodexUsageWindow; now: number; tolerance: number; reliable: boolean;
 }) {
   const remaining = window.used_percent != null && window.used_percent >= 0 && window.used_percent <= 100
     ? remainingQuota(window.used_percent, window.status) : null;
   const used = remaining == null ? null : 100 - remaining;
-  const weekly = window.duration_minutes === 10_080;
-  const pace = weekly
-    ? weeklyUsagePace(window.used_percent, window.status, window.duration_minutes, window.reset_at, now, tolerance, reliable)
-    : window.duration_minutes === 300
-      ? usagePace(window.used_percent, window.status, window.duration_minutes, window.reset_at, now, tolerance, reliable)
-      : null;
+  const pace = window.duration_minutes === 300
+    ? usagePace(window.used_percent, window.status, window.duration_minutes, window.reset_at, now, tolerance, reliable)
+    : null;
   const paceText = pace?.status === "over" ? "Over pace" : pace?.status === "on" ? "On pace" :
-    pace?.status === "under" ? "Under pace" : pace?.status === "spare" ? "Usage to spare" : "Pace unavailable";
+    pace?.status === "spare" ? "Usage to spare" : "Pace unavailable";
   return <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
-    <div className="break-words text-sm font-bold text-slate-900">
+    <h5 className="break-words text-sm font-bold text-slate-900">
       {windowLabel(window)}
-    </div>
+    </h5>
     <p className="mt-1 text-xl font-black tabular-nums text-slate-950">{remaining == null ? "Unavailable" : `${remaining}% remaining`}</p>
     {remaining != null && <>
-      <div role="progressbar" aria-label={`${windowLabel(window)} quota remaining${pace && "targetRemaining" in pace ? `; target ${formatPacePoints(pace.targetRemaining)} percent` : ""}`} aria-valuenow={remaining}
+      <div role="progressbar" aria-label={`${windowLabel(window)} quota remaining`} aria-valuenow={remaining}
         aria-valuemin={0} aria-valuemax={100} className="relative mt-2 h-2.5 rounded-full bg-slate-200">
         <div className={`h-full rounded-full ${remaining <= 10 ? "bg-amber-600" : "bg-blue-600"}`}
           style={{ width: `${remaining}%` }} />
-        {pace && "targetRemaining" in pace && <span aria-hidden="true" className="absolute -top-1 h-4 w-0.5 bg-slate-950" style={{ left: `${pace.targetRemaining}%` }} />}
       </div>
       <p className="mt-2 text-xs text-slate-600">{used}% used</p>
     </>}
-    <div className="mt-3 rounded-md border border-slate-200 bg-white px-3 py-2">
+    {window.duration_minutes !== 10_080 && <div className="mt-3 rounded-md border border-slate-200 bg-white px-3 py-2">
       <p aria-label={`${windowLabel(window)} usage pace: ${paceText}`} className="text-sm font-bold text-slate-900">{paceText}</p>
-      {pace && ("targetRemaining" in pace
-        ? <p className="text-xs text-slate-600">Target {formatPacePoints(pace.targetRemaining)}% remaining · {formatPacePoints(Math.abs(pace.deviationPoints))} points {pace.status === "over" ? "faster use" : pace.status === "under" ? "slower use" : "from target"} · ±{tolerance} points</p>
-        : <p className="text-xs text-slate-600">Ideal {pace.idealRemaining}% remaining · ±{tolerance} points</p>)}
-    </div>
+      {pace && <p className="text-xs text-slate-600">Ideal {pace.idealRemaining}% remaining · ±{tolerance} points</p>}
+    </div>}
     <p className="mt-2 text-xs text-slate-600">{countdown(window.reset_at, now)}</p>
     {window.reset_at && <p className="text-xs text-slate-500">{formatDate(window.reset_at)}</p>}
+  </div>;
+}
+
+function QuotaWindowGroup({ window, now, tolerance, reliable }: {
+  window: CodexUsageWindow; now: number; tolerance: number; reliable: boolean;
+}) {
+  if (window.duration_minutes !== 10_080) {
+    return <QuotaWindow window={window} now={now} tolerance={tolerance} reliable={reliable} />;
+  }
+  return <div className="col-span-full grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]">
+    <QuotaWindow window={window} now={now} tolerance={tolerance} reliable={reliable} />
+    <WeeklyBurndown window={window} now={now} tolerance={tolerance} reliable={reliable} />
   </div>;
 }
 
@@ -136,14 +179,14 @@ export function QuotaPanel({ quota, error, loading, now, synthetic = false }: {
     {quota && <>
       {!warning && <p className="mt-2 text-xs text-slate-600">Last successful collection: {formatDate(quota.collected_at)} ({age(quota.collected_at, now)})</p>}
       {quota.last_attempt_at && <p className="text-xs text-slate-500">Last attempted: {formatDate(quota.last_attempt_at)}</p>}
-      {quota.status === "unavailable" && <p className="mt-3 text-sm text-slate-600">Quota information is unavailable{quota.error_code ? ` (${quota.error_code})` : ""}.</p>}
-      {quota.buckets.length === 0 && quota.status !== "unavailable" && <p className="mt-3 text-sm text-slate-600">No quota windows were reported.</p>}
-      <div className="mt-3 grid min-w-0 gap-3 lg:grid-cols-2">
+      {quota.status === "unavailable" && <p className="mt-3 text-sm text-slate-600">Quota information is unavailable{quota.error_code ? ` (${quota.error_code})` : ""}. Check again after the next collection.</p>}
+      {quota.buckets.length === 0 && quota.status !== "unavailable" && <p className="mt-3 text-sm text-slate-600">No quota windows were reported. Check again after the next collection.</p>}
+      <div className={`mt-3 grid min-w-0 gap-3 ${quota.buckets.length > 1 ? "lg:grid-cols-2" : ""}`}>
         {quota.buckets.map((bucket, index) => <div key={`${bucket.limit_id ?? "limit"}-${index}`} className="min-w-0 rounded-lg border border-slate-200 p-3">
           <h4 className="break-words font-bold text-slate-900">{bucket.limit_name || bucket.limit_id || "Codex limit"}</h4>
           <div className="mt-1 text-xs text-slate-600">Plan: {bucket.plan_type || "Unavailable"}{bucket.model_slug && ` · ${bucket.model_slug}`}</div>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">{bucket.windows.map((window, windowIndex) =>
-            <QuotaWindow key={`${window.name}-${windowIndex}`} window={window} now={now}
+            <QuotaWindowGroup key={`${window.name}-${windowIndex}`} window={window} now={now}
               tolerance={tolerance} reliable={reliable} />)}</div>
           {bucket.windows.length === 0 && <p className="mt-3 text-sm text-slate-600">No windows available for this limit.</p>}
           {bucket.credits && <p className="mt-2 text-xs text-slate-600">Additional usage: {bucket.credits.balance != null ? `balance ${bucket.credits.balance}` :

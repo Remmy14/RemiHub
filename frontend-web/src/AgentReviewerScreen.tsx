@@ -4,10 +4,11 @@ import { getAgentCard, getManualRelease, listAgentCards, listManualReleases } fr
 import type { AgentCardDetail, AgentCardSummary, ManualRelease } from "./api/agentApi";
 import { agentStatusName } from "./agentStatusName";
 import { QuotaPanel } from "./CodexUsage";
-import { syntheticCodexQuota } from "./syntheticCodexQuota";
+import { syntheticCodexQuotaState } from "./syntheticCodexQuota";
+import type { SyntheticQuotaState } from "./syntheticCodexQuota";
 
 type ReviewerTab = "cards" | "releases" | "synthetic-usage";
-type QuotaExample = "current" | "stale" | "error" | "empty";
+type QuotaExample = SyntheticQuotaState | "error" | "empty";
 const reviewerTabs: ReviewerTab[] = ["cards", "releases", "synthetic-usage"];
 const tabClass = (selected: boolean) => `rounded-md border px-3 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
   selected ? "border-blue-700 bg-blue-50 text-blue-900" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`;
@@ -25,12 +26,11 @@ export default function AgentReviewerScreen() {
   const [release, setRelease] = useState<ManualRelease | null>(null);
   const [tab, setTab] = useState<ReviewerTab>("cards");
   const [fixtureNow] = useState(() => Date.now());
-  const [fixtureQuota] = useState(() => syntheticCodexQuota(fixtureNow));
-  const [quotaExample, setQuotaExample] = useState<QuotaExample>("current");
+  const [quotaExample, setQuotaExample] = useState<QuotaExample>("populated");
   const [error, setError] = useState<string | null>(null);
-  const displayedQuota = quotaExample === "stale" ? { ...fixtureQuota, status: "stale" as const,
-    collected_at: new Date(fixtureNow - 20 * 60_000).toISOString() }
-    : quotaExample === "empty" ? { ...fixtureQuota, buckets: [] } : fixtureQuota;
+  const fixtureQuota = syntheticCodexQuotaState(fixtureNow, quotaExample === "error" || quotaExample === "empty" ? "populated" : quotaExample);
+  const displayedQuota = quotaExample === "loading" ? null :
+    quotaExample === "empty" ? { ...fixtureQuota, buckets: [] } : fixtureQuota;
 
   useEffect(() => {
     let current = true;
@@ -170,14 +170,20 @@ export default function AgentReviewerScreen() {
         <select id="synthetic-quota-example" value={quotaExample}
           onChange={(event) => setQuotaExample(event.target.value as QuotaExample)}
           className="rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700">
-          <option value="current">Current windows</option>
+          <option value="populated">Current windows</option>
+          <option value="over">Over pace</option>
+          <option value="repeated">Two reported limits</option>
+          <option value="unavailable">Unavailable</option>
           <option value="stale">Stale reading</option>
+          <option value="failed">Collection failed</option>
+          <option value="expired">Expired weekly window</option>
+          <option value="loading">Loading</option>
           <option value="error">Refresh error</option>
           <option value="empty">No windows</option>
         </select>
       </div>
       <QuotaPanel quota={displayedQuota} error={quotaExample === "error" ? "Synthetic refresh error" : null}
-        loading={false} now={fixtureNow} synthetic />
+        loading={quotaExample === "loading"} now={fixtureNow} synthetic />
     </div>
   </main>;
 }

@@ -127,26 +127,26 @@ test("weekly comparison uses unrounded points and inclusive tolerance", () => {
   assert.equal(near.status, "over");
 });
 
-test("home remaining direction agrees with Over and Under examples", () => {
+test("burndown remaining direction agrees with Over and Under examples", () => {
   const now = Date.parse("2026-12-30T12:00:00Z");
   const reset = new Date(now + 6 * 86_400_000).toISOString();
-  const homeText = (remaining, resetAt = reset) => {
+  const burndownText = (remaining, resetAt = reset) => {
     const pace = weeklyUsagePace(100 - remaining, "available", 10_080, resetAt, now, 2, true);
     return { status: pace.status, target: pace.targetRemaining,
       text: `Remaining is ${remainingDeviationText(pace.deviationPoints)}` };
   };
-  assert.deepEqual(homeText(72), { status: "over", target: 75,
+  assert.deepEqual(burndownText(72), { status: "over", target: 75,
     text: "Remaining is 3 points below target" });
-  assert.deepEqual(homeText(78), { status: "under", target: 75,
+  assert.deepEqual(burndownText(78), { status: "under", target: 75,
     text: "Remaining is 3 points above target" });
-  assert.deepEqual(homeText(75), { status: "on", target: 75,
+  assert.deepEqual(burndownText(75), { status: "on", target: 75,
     text: "Remaining is at target" });
   const syntheticReset = new Date(now + 8_568 * 60_000).toISOString();
-  assert.deepEqual(homeText(87, syntheticReset), { status: "under", target: 73.75,
+  assert.deepEqual(burndownText(87, syntheticReset), { status: "under", target: 73.75,
     text: "Remaining is 13.25 points above target" });
   const overWindow = syntheticCodexQuotaState(now, "over").buckets[0].windows
     .find((window) => window.duration_minutes === 10_080);
-  assert.deepEqual(homeText(overWindow.remaining_percent, overWindow.reset_at),
+  assert.deepEqual(burndownText(overWindow.remaining_percent, overWindow.reset_at),
     { status: "over", target: 73.75, text: "Remaining is 3.75 points below target" });
 });
 
@@ -174,8 +174,14 @@ test("synthetic QA states stay local and cannot classify stale or expired quota"
   const stale = syntheticCodexQuotaState(now, "stale");
   const failed = syntheticCodexQuotaState(now, "failed");
   const expired = syntheticCodexQuotaState(now, "expired");
+  const repeated = syntheticCodexQuotaState(now, "repeated");
   assert.equal(populated.source, "synthetic-local-fixture");
-  assert.equal(syntheticCodexQuotaState(now, "unavailable").buckets.length, 0);
+  const unavailable = syntheticCodexQuotaState(now, "unavailable");
+  assert.equal(unavailable.buckets.length, 1);
+  assert.equal(unavailable.buckets[0].windows.find((item) => item.duration_minutes === 10_080).used_percent, null);
+  assert.equal(repeated.buckets.length, 2);
+  assert.equal(repeated.buckets[0].windows.filter((item) => item.duration_minutes === 10_080).length, 1);
+  assert.equal(repeated.buckets[1].windows.filter((item) => item.duration_minutes === 10_080).length, 1);
   for (const snapshot of [stale, failed]) {
     assert.equal(quotaPaceReliable(snapshot.status, snapshot.collected_at, null, now), false);
   }

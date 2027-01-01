@@ -73,7 +73,9 @@ test("QA reviewer offers local synthetic quota in the shared panel without a quo
   assert.doesNotMatch(reviewer, /getCodexQuota|\/agent\/usage\/quota/);
   assert.match(quotaPanel, /export function QuotaPanel/);
   assert.match(reviewer, /reviewerTabs: ReviewerTab\[\] = \["cards", "releases", "synthetic-usage"\]/);
-  for (const state of ["Current windows", "Stale reading", "Refresh error", "No windows"]) {
+  for (const state of ["Current windows", "Over pace", "Two reported limits", "Unavailable", "Stale reading", "Collection failed", "Expired weekly window", "Loading", "Refresh error", "No windows"]) {
     assert.match(reviewer, new RegExp(state));
   }
+  assert.match(reviewer, /syntheticCodexQuotaState\(fixtureNow/);
+  assert.match(reviewer, /loading=\{quotaExample === "loading"\}/);
 });

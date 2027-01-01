@@ -31,7 +31,7 @@ export function syntheticCodexQuota(now: number): CodexQuota {
   };
 }
 
-export type SyntheticQuotaState = "populated" | "over" | "unavailable" | "stale" | "failed" | "expired" | "loading";
+export type SyntheticQuotaState = "populated" | "over" | "repeated" | "unavailable" | "stale" | "failed" | "expired" | "loading";
 
 export function syntheticCodexQuotaState(now: number, state: SyntheticQuotaState): CodexQuota {
   const quota = syntheticCodexQuota(now);
@@ -39,7 +39,15 @@ export function syntheticCodexQuotaState(now: number, state: SyntheticQuotaState
     ...bucket, windows: bucket.windows.map((window) => window.duration_minutes === 10_080
       ? { ...window, used_percent: 30, remaining_percent: 70 } : window),
   })) };
-  if (state === "unavailable") return { ...quota, status: "unavailable", buckets: [] };
+  if (state === "repeated") return { ...quota, buckets: [quota.buckets[0], {
+    ...quota.buckets[0], limit_id: "synthetic-codex-second-limit",
+    limit_name: "Synthetic Codex allowance for a second reported limit with a longer name",
+  }] };
+  if (state === "unavailable") return { ...quota, status: "unavailable", buckets: quota.buckets.map((bucket) => ({
+    ...bucket, windows: bucket.windows.map((window) => ({
+      ...window, used_percent: null, remaining_percent: null, status: "unavailable" as const,
+    })),
+  })) };
   if (state === "stale") return { ...quota, status: "stale", collected_at: new Date(now - 20 * 60_000).toISOString() };
   if (state === "failed") return { ...quota, status: "collection_failed", collected_at: new Date(now - 20 * 60_000).toISOString() };
   if (state === "expired") return { ...quota, buckets: quota.buckets.map((bucket) => ({

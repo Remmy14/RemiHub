@@ -89,18 +89,22 @@ synthetic preferences to render the flow without changing QA route policy; that
 does not prove server persistence.
 
 For rendered isolated QA, sign in as a synthetic administrator and open the
-actual `/portal` home. The Codex Usage card's QA-only state selector has
-populated (Under pace), over (Over pace), unavailable, stale, failed, expired,
-and loading examples. At the default ±2 tolerance, populated shows 87% remaining
-above its 73.75% target; over shows 70% remaining below that target. Follow
-its link to `/agent?tab=usage` to inspect the shared quota detail component,
-then open `/portal/settings`, save a tolerance, and reload home and detail.
-Select populated after a stale or failed state to inspect recovery. Review at
-desktop, Tab, and S20 Ultra browser widths, including keyboard focus and narrow
-wrapping. The QA build uses account-keyed local synthetic preferences and local
-quota fixtures; its screens do not establish database persistence or a live
-Agent quota read. Those contracts require separate backend tests and RemiHub's
-authorized QA validation after the schema step.
+actual `/portal` home. The home remains a launcher for authorized modules and
+does not request quota. Follow its Agent link and select Synthetic Codex Usage
+in the authenticated read-only reviewer. An administrator can also open the
+existing `/agent?tab=usage` synthetic detail route. Both render the shared
+Account quota panel. The detail state selector has populated (Under pace), over
+(Over pace), repeated reported limits with long
+names, unavailable, stale, failed, expired, and loading examples. At the default
+±2 tolerance, populated shows 87% remaining above its 73.75% target; over shows
+70% remaining below that target. The reviewer also offers an empty-window
+example. Open `/portal/settings`, save a
+tolerance, and reload detail. Select populated after stale or failed to inspect
+recovery. Review desktop, Galaxy Tab, and S20 Ultra browser widths, including
+keyboard focus, card order and narrow wrapping. The QA build uses account-keyed
+local synthetic preferences and local quota fixtures; its screens do not establish
+database persistence or a live Agent quota read. Those contracts require separate
+backend tests and RemiHub's authorized QA validation after the schema step.
 
 The weekly pace model consumes the existing `/agent/usage/quota` response. Only
 a valid 10,080-minute window is weekly. The response has no explicit start, so
